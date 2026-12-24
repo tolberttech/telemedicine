@@ -1,0 +1,42 @@
+{
+  "name": "kolacare",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --watch server/index.ts",
+    "dev:web": "vite",
+    "build": "vite build && node scripts/postbuild.ts",
+    "start": "node --env-file-if-exists=.env server/index.ts",
+    "seed": "node --env-file-if-exists=.env scripts/seed.ts",
+    "create-admin": "node --env-file-if-exists=.env scripts/create-admin.ts",
+    "backup": "node --env-file-if-exists=.env scripts/backup.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"test/*.test.ts\"",
+    "test:e2e": "node --test --test-concurrency=2 \"e2e/*.test.ts\""
+  },
+  "dependencies": {
+    "@fastify/compress": "^9.4.3",
+    "@fastify/cookie": "^11.1.6",
+    "@fastify/helmet": "^13.2.1",
+    "@fastify/rate-limit": "^11.3.1",
+    "@fastify/static": "^11.0.0",
+    "@fastify/websocket": "^11.3.8",
+    "better-sqlite3": "^13.2.0",
+    "fastify": "^5.12.10",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/node": "^22.20.8",
+    "@types/ws": "^8.18.2",
+    "playwright": "1.63.0",
+    "preact": "^11.3.0",
+    "qrcode-generator": "^2.0.4",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

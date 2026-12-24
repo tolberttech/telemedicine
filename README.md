@@ -1,0 +1,83 @@
+# KolaCare
+
+Telemedicine for Liberia. Patients see a doctor or nurse by video, voice call or chat, on low-cost phones and weak networks.
+"KolaCare" is a working name: change it in Settings, `shared/constants.ts`, `web/index.html` and `web/public/app.webmanifest`.
+
+## Try it
+
+Needs Node 22.18 or newer.
+
+```sh
+npm install
+npm run build
+npm run seed     # invented people, development only
+npm start        # http://localhost:8080
+```
+
+| Role | Phone | Password (all) |
+|---|---|---|
+| Patient | 0770000004 | `palm-river-canoe` |
+| Nurse | 0770000003 | |
+| Doctor | 0770000002 | |
+| Admin | 0770000001 | |
+
+To see a call, open a patient in one browser and a doctor in another (or a private window). Camera and microphone need `https` or `localhost`.
+
+While working on the code: `npm run dev` (server) and `npm run dev:web` (screens at :5173).
+
+## What each person can do
+
+- **Patient:** ask for care now (danger signs are checked first) or book a time; call or chat; send photos and voice notes; see advice, prescriptions, follow-ups and their full record; see who opened that record.
+- **Nurse:** see the waiting line, assess patients, record measurements, hand over to a doctor, register people who have no phone. Can prescribe only if an admin allows it.
+- **Doctor:** all of that, plus notes, prescriptions with an allergy check, follow-ups and booking hours.
+- **Admin:** staff accounts, password resets, reports (print or spreadsheet), activity log, emergency numbers. **Admins cannot open health records.**
+- **Pharmacy (no account):** checks a prescription code at `/pharmacy` and marks it as given, once.
+
+## Weak and missing networks
+
+- The app is about 40 kB for patients on the first visit, then opens from the phone. Staff screens download only for staff.
+- Pages already opened stay readable offline.
+- Messages, photos, voice notes, requests for care, bookings, measurements and history wait on the phone and send later. Each has a unique key, so a resend never creates a duplicate.
+- Prescribing, signing notes and calls need a network. Notes are saved on the phone while you type.
+- In calls, the picture shrinks and then stops before the sound suffers. The screen shows how much data was used.
+
+## Going live
+
+1. Point a domain at a server with ports 80, 443, 3478 (tcp+udp) and 49160-49400 (udp) open.
+2. `cp .env.example .env` and fill it in. Make `DATA_KEY` with `openssl rand -base64 32` and **keep a copy offline: without it, records cannot be read again.**
+3. `DOMAIN=care.example.org TURN_SECRET=<same as .env> docker compose up -d --build`
+4. `docker compose exec app node scripts/create-admin.ts "Full Name" 0770000000`
+5. Back up every day: `docker compose exec app node scripts/backup.ts`. Copy the file to another place, separate from the key.
+
+Run **one** copy of the server: live events and calls are held in its memory.
+
+### Before real patients use it
+
+- [ ] A clinician reviews the danger signs (`web/src/pages/patient.tsx`), the diagnosis list (`shared/constants.ts`) and the allergy families (`server/safety.ts`). The allergy check only compares names. It does not check drug interactions or doses.
+- [ ] Call every emergency number, then set them in Settings. The defaults are 911 (police, may go unanswered) and 4455 (public health line, not an ambulance).
+- [ ] Ask the Ministry of Health and a Liberian lawyer about telehealth, e-prescription and data protection rules, including where the server may be.
+- [ ] Set up an SMS gateway. Without one, reminders appear only inside the app.
+- [ ] Test calls on Lonestar MTN and Orange, on the phones your patients own.
+- [ ] Get an independent security test.
+
+## Security
+
+- Every API route must say who may use it, or the server will not start (`server/app.ts`).
+- Clinicians open a record only if they have a visit with the patient, assessed them or registered them. Otherwise they must give a reason; access lasts 24 hours and the patient is told (`server/access.ts`).
+- Reasons for visits, notes, messages, files, history, measurements and prescriptions are encrypted in the database (AES-256-GCM). Names, phone numbers, birth dates and places are not, so they can be searched: use an encrypted disk.
+- Passwords use scrypt; accounts lock for 15 minutes after 8 wrong tries; staff use authenticator codes. Text messages never contain health details.
+- Signed notes and the activity log cannot be changed: the database itself refuses. Corrections are added below the note.
+- Calls are encrypted between the two phones, and are not recorded.
+- "Other people use this phone" stores nothing personal on the device. On other phones, saved pages are protected only by the phone's own lock.
+
+## Tests
+
+```sh
+npm run typecheck
+npm test            # server: privacy, double booking, resends, prescriptions, reminders, reports
+npm run build && npm run test:e2e   # real browsers, with a live video call (npx playwright install chromium first)
+```
+
+## Map
+
+`server/` Fastify API, SQLite, call signalling, reminders. `web/` Preact app. `shared/` lists used by both. `scripts/` seed, backup, first admin.
