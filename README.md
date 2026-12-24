@@ -28,6 +28,7 @@ While working on the code: `npm run dev` (server) and `npm run dev:web` (screens
 ## What each person can do
 
 - **Patient:** ask for care now (danger signs are checked first) or book a time; call or chat; send photos and voice notes; see advice, prescriptions, follow-ups and their full record; see who opened that record.
+- **Parent or carer:** add children under 18 to their own account and do all of the above for them. A yellow bar shows whose care is open. Another parent joins with a one-time family code.
 - **Nurse:** see the waiting line, assess patients, record measurements, hand over to a doctor, register people who have no phone. Can prescribe only if an admin allows it.
 - **Doctor:** all of that, plus notes, prescriptions with an allergy check, follow-ups and booking hours.
 - **Admin:** staff accounts, password resets, reports (print or spreadsheet), activity log, emergency numbers. **Admins cannot open health records.**
@@ -35,7 +36,7 @@ While working on the code: `npm run dev` (server) and `npm run dev:web` (screens
 
 ## Weak and missing networks
 
-- The app is about 40 kB for patients on the first visit, then opens from the phone. Staff screens download only for staff.
+- The app is about 42 kB for patients on the first visit, then opens from the phone. Staff screens download only for staff.
 - Pages already opened stay readable offline.
 - Messages, photos, voice notes, requests for care, bookings, measurements and history wait on the phone and send later. Each has a unique key, so a resend never creates a duplicate.
 - Prescribing, signing notes and calls need a network. Notes are saved on the phone while you type.
@@ -56,6 +57,7 @@ Run **one** copy of the server: live events and calls are held in its memory.
 - [ ] A clinician reviews the danger signs (`web/src/pages/patient.tsx`), the diagnosis list (`shared/constants.ts`) and the allergy families (`server/safety.ts`). The allergy check only compares names. It does not check drug interactions or doses.
 - [ ] Call every emergency number, then set them in Settings. The defaults are 911 (police, may go unanswered) and 4455 (public health line, not an ambulance).
 - [ ] Ask the Ministry of Health and a Liberian lawyer about telehealth, e-prescription and data protection rules, including where the server may be.
+- [ ] Decide with a clinician and a lawyer how private care for teenagers should work. Today a linked parent sees everything in the child's record, up to age 18.
 - [ ] Set up an SMS gateway. Without one, reminders appear only inside the app.
 - [ ] Test calls on Lonestar MTN and Orange, on the phones your patients own.
 - [ ] Get an independent security test.
@@ -64,6 +66,7 @@ Run **one** copy of the server: live events and calls are held in its memory.
 
 - Every API route must say who may use it, or the server will not start (`server/app.ts`).
 - Clinicians open a record only if they have a visit with the patient, assessed them or registered them. Otherwise they must give a reason; access lasts 24 hours and the patient is told (`server/access.ts`).
+- Parents act for a child under their own name, so messages and the activity log show who did what. Access stops by itself on the child's 18th birthday. If a link is wrong or disputed, an admin can remove it under Patients, Family (`server/family.ts`).
 - Reasons for visits, notes, messages, files, history, measurements and prescriptions are encrypted in the database (AES-256-GCM). Names, phone numbers, birth dates and places are not, so they can be searched: use an encrypted disk.
 - Passwords use scrypt; accounts lock for 15 minutes after 8 wrong tries; staff use authenticator codes. Text messages never contain health details.
 - Signed notes and the activity log cannot be changed: the database itself refuses. Corrections are added below the note.

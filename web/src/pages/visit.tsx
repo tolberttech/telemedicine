@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'preact/hooks';
 import { DISPOSITIONS } from '../../../shared/constants.ts';
-import { api, refresh, useData } from '../api.ts';
+import { api, me, refresh, useData } from '../api.ts';
 import { date, dayTime, MODE, STATUS } from '../format.ts';
 import { live } from '../live.ts';
-import { go, say } from '../store.ts';
+import { careFor, go, say } from '../store.ts';
 import { attempt, Button, Card, Data, Link, Notice, Page, Tag } from '../ui.tsx';
 import { Chat } from './chat.tsx';
 import { statusTone } from './patient.tsx';
@@ -23,7 +23,10 @@ function Advice({ id }: { id: string }) {
 export function PatientVisit({ id }: { id: string }) {
   const visit = useData(`/visits/${id}`), isLive = live.use(), [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => { tick((n) => n + 1); if (!isLive && !document.hidden) void visit.reload(); }, 20_000); return () => clearInterval(t); }, [isLive, id]);
-  const act = (what: string, done?: string) => attempt(async () => { await api('POST', `/visits/${id}/${what}`); if (done) say(done); refresh('/visits'); });
+  // A call or notice can open a child's visit directly. Keep the "caring for" bar honest.
+  const pid = visit.data?.patient.id;
+  useEffect(() => { if (pid) careFor(pid === me.get()?.id ? '' : pid); }, [pid]);
+  const act = (what: string, done?: string) => attempt(async () => { await api('POST', `/visits/${id}/${what}`); if (done) say(done); refresh('/visits', '/family'); });
   return <Page title={visit.data?.provider ? visit.data.provider.name : 'Your visit'} back="/visits" narrow><Data of={visit}>{(v) => {
     const early = v.startsAt - Date.now() > 30 * 60_000;
     return <>

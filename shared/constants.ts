@@ -18,6 +18,8 @@ export const TRAVEL_TIMES = {
   over_3h: 'More than 3 hours',
 } as const;
 
+export const RELATIONS = { mother: 'Mother', father: 'Father', grandparent: 'Grandparent', other: 'Other family or guardian' } as const;
+
 /** Reporting categories. Free text goes in the note; this keeps clinic reports countable. */
 export const DIAGNOSES = [
   'Malaria', 'Typhoid / enteric fever', 'Respiratory infection', 'Pneumonia', 'Tuberculosis (suspected or known)',

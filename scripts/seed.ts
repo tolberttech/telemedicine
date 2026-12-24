@@ -39,6 +39,8 @@ tx(() => {
     patient('Samuel Nyanfor', null, '1954-06-30', 'male', 'Grand Kru', 'Barclayville', 'over_3h'),
     patient('Ruth Gaye', '+231770000008', '1987-11-08', 'female', 'Bong', 'Gbarnga', 'under_1h'),
   ];
+  const joy = patient('Joy Dolo', null, `${new Date(now).getUTCFullYear() - 5}-03-04`, 'female', 'Lofa', 'Zorzor', 'over_3h');
+  insert('family_links', { guardian_id: people[0], child_id: joy, relation: 'mother', created_at: now, created_by: people[0] });
   const [martha, joseph, hawa, samuel] = people, [kollie, weah] = staff;
   const visit = (o: Record<string, unknown>) => { const id = newId(); insert('appointments', { id, updated_at: now, created_at: now, kind: 'now', mode: 'audio', status: 'waiting', ...o }); return id; };
   const note = (visitId: string, author: string, body: object, disposition: string, at: number) =>

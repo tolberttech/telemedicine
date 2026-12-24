@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
-import { sharedPhone, store } from './store.ts';
+import { careFor, sharedPhone, store } from './store.ts';
 
 export interface Me { id: string; role: 'patient' | 'doctor' | 'nurse' | 'admin'; name: string; phone: string | null; code?: string; title?: string; canPrescribe?: boolean; mustChange: boolean; twoFactor: boolean; mustSet2fa: boolean }
 export const me = store<Me | null>(null);
@@ -159,6 +159,9 @@ setInterval(() => {
   else if (outbox.get().some((w) => !w.error)) void flush();
 }, 15_000);
 
+// --- Family
+export interface Child { id: string; name: string; code: string; age: number; grown: boolean; sex?: string; relation?: string; carers?: string[]; visit?: { id: string; status: string; startsAt: number | null } | null }
+
 // --- Session
 const remembered = {
   get: (): Me | null => {
@@ -172,6 +175,7 @@ const remembered = {
 };
 export async function signedIn(m: Me) {
   const last = localStorage.getItem('uid');
+  if (last !== m.id) careFor('');
   if (last !== m.id || sharedPhone.get()) { await wipe('cache'); await wipe('drafts'); }
   localStorage.setItem('uid', m.id);
   remembered.set(m);
@@ -193,6 +197,7 @@ export async function signOut() {
   for (const w of await mine()) await drop('outbox', w.id);
   await wipe('cache'); await wipe('drafts');
   outbox.set([]);
+  careFor('');
   me.set(null);
 }
 

@@ -5,7 +5,7 @@ import { live, onLive } from '../live.ts';
 import { say } from '../store.ts';
 import { attempt, Button, Icon } from '../ui.tsx';
 
-interface Msg { seq: number; id: string; from: string; kind: 'text' | 'image' | 'voice'; text: string | null; file: string | null; at: number }
+interface Msg { seq: number; id: string; from: string; name?: string; kind: 'text' | 'image' | 'voice'; text: string | null; file: string | null; at: number }
 
 /** Phone photos are 3 to 8 MB. This makes them about 100 kB, still clear enough to judge a rash or a wound. */
 async function shrink(file: File): Promise<Blob> {
@@ -78,7 +78,7 @@ export function Chat({ visit, other }: { visit: any; other: string }) {
       {msgs.map((m) => <div key={m.id} class={`msg ${m.from === uid ? 'me' : ''}`}>
         {m.kind === 'text' ? m.text : m.kind === 'voice' ? <audio controls preload="none" src={`/api/files/${m.file}`} aria-label="Voice note" />
           : shown.has(m.id) ? <img src={`/api/files/${m.file}`} alt="Photo sent in this visit" /> : <Button kind="soft" icon="camera" onClick={() => setShown(new Set([...shown, m.id]))}>Show photo</Button>}
-        <small>{time(m.at)}</small></div>)}
+        <small>{m.from !== uid && m.name && m.name !== other && `${m.name}, `}{time(m.at)}</small></div>)}
       {waiting.map((w) => <div key={w.id} class="msg me wait">{w.label}<small>{w.error ? `Not sent: ${w.error}` : 'Waiting for network'}</small></div>)}
       <div ref={end} />
     </div>

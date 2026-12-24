@@ -3,9 +3,10 @@ import { api, clinic, discard, me, online, outbox, refresh, useData } from './ap
 import { CallView } from './callview.tsx';
 import { ago } from './format.ts';
 import { startLive, stopLive } from './live.ts';
-import { path, toast } from './store.ts';
+import { careFor, caringFor, go, path, toast } from './store.ts';
 import { Button, Card, Data, Dialog, Empty, Icon, type IconName, lazy, Link, Page } from './ui.tsx';
 import { MustSetUp } from './pages/account.tsx';
+import { AddChild, CaringBar, LinkChild, useChild } from './pages/family.tsx';
 import { Book, CareNow, Emergency, Home, MyRecord, PatientProfile, RxPage, Visits } from './pages/patient.tsx';
 import { PharmacyPage, Start } from './pages/start.tsx';
 import { PatientVisit } from './pages/visit.tsx';
@@ -14,7 +15,7 @@ const Clinic = lazy(() => import('./pages/clinic.tsx').then((m) => m.Clinic));
 const Admin = lazy(() => import('./pages/admin.tsx').then((m) => m.Admin));
 
 const NAV: Record<string, [string, IconName, string][]> = {
-  patient: [['/', 'home', 'Home'], ['/visits', 'calendar', 'Visits'], ['/record', 'record', 'My record'], ['/profile', 'user', 'Profile']],
+  patient: [['/', 'home', 'Home'], ['/visits', 'calendar', 'Visits'], ['/record', 'record', 'Record'], ['/profile', 'user', 'Profile']],
   clinician: [['/', 'list', 'Today'], ['/patients', 'users', 'Patients'], ['/follow-ups', 'clock', 'Follow-ups'], ['/hours', 'calendar', 'My hours'], ['/profile', 'user', 'Profile']],
   admin: [['/', 'chart', 'Reports'], ['/staff', 'users', 'Staff'], ['/patients', 'user', 'Patients'], ['/activity', 'list', 'Activity'], ['/settings', 'gear', 'Settings']],
 };
@@ -40,11 +41,13 @@ function Bell() {
 }
 
 function PatientApp({ p }: { p: string }) {
-  const [, a, id] = p.split('/');
+  const [, a, id] = p.split('/'), child = useChild();
   switch (a) {
     case '': return <Home />;
+    case 'add-child': return <AddChild />;
+    case 'link-child': return <LinkChild />;
     case 'now': return <CareNow />;
-    case 'book': return <Book />;
+    case 'book': return <Book patientId={child?.id} name={child?.name} />;
     case 'visits': return <Visits />;
     case 'visit': return <PatientVisit id={id} key={id} />;
     case 'record': return <MyRecord />;
@@ -60,16 +63,21 @@ const Toast = () => { const t = toast.use(); return <div aria-live="polite">{t &
 export function App() {
   const user = me.use(), full = path.use(), cfg = clinic.use(), p = full.split('?')[0];
   useEffect(() => { if (user) startLive(); else stopLive(); }, [user?.id, user?.mustChange, user?.mustSet2fa]);
+  // Notices about a child carry ?for=<child>. Switch to that child before any screen loads.
+  const child = caringFor.use(), target = new URLSearchParams(full.split('?')[1]).get('for');
+  useEffect(() => { if (user?.role === 'patient' && target) { careFor(target === user.id ? '' : target); go(p, true); } }, [target, user?.id]);
   if (!user) return <><Start /><Toast /></>;
   if (user.mustChange || user.mustSet2fa) return <><MustSetUp /><Toast /></>;
   if (p === '/pharmacy') return <PharmacyPage />;
+  if (target && user.role === 'patient') return null;
   const role = user.role === 'patient' || user.role === 'admin' ? user.role : 'clinician', tab = `/${p.split('/')[1]}`;
   const under: Record<string, string> = role === 'patient' ? { '/visit': '/visits', '/rx': '/record' } : { '/patient': '/patients', '/past': '/patients', '/visit': '/' };
   const at = under[tab] ?? tab;
   return <div class="shell">
     <header class="top"><div><Link to="/"><strong>{cfg.clinicName}</strong></Link><span class="grow" /><NetPill /><Bell /></div><div class="cloth" style={{ minHeight: 0, padding: 0 }} /></header>
+    {role === 'patient' && <CaringBar />}
     <nav class="nav" aria-label="Main">{NAV[role].map(([to, icon, label]) => <Link key={to} to={to} aria-current={at === to ? 'page' : undefined}><Icon name={icon} /><span>{label}</span></Link>)}</nav>
-    {p === '/notifications' ? <Notifications /> : tab === '/rx' && role !== 'admin' ? <RxPage id={p.split('/')[2]} key={p} /> : role === 'patient' ? <PatientApp p={p} /> : role === 'admin' ? <Admin p={p} /> : <Clinic p={p} />}
+    {p === '/notifications' ? <Notifications /> : tab === '/rx' && role !== 'admin' ? <RxPage id={p.split('/')[2]} key={p} /> : role === 'patient' ? <PatientApp p={p} key={child} /> : role === 'admin' ? <Admin p={p} /> : <Clinic p={p} />}
     <CallView /><Toast />
   </div>;
 }

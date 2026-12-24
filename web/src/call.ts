@@ -1,10 +1,10 @@
-import { api } from './api.ts';
+import { api, me } from './api.ts';
 import { onLive, sendLive } from './live.ts';
 import { dataSaver, say, store } from './store.ts';
 
 export interface CallState {
   appt: string; phase: 'incoming' | 'preparing' | 'ringing' | 'connecting' | 'live' | 'reconnecting';
-  name: string; video: boolean; muted: boolean; camera: boolean;
+  name: string; about?: string; video: boolean; muted: boolean; camera: boolean;
   /** Our picture was paused to protect the sound. */
   paused: boolean;
   theirCamera: boolean; quality: 'good' | 'weak'; bytes: number; since: number;
@@ -248,7 +248,7 @@ const REASONS: Record<string, string> = { no_answer: 'No answer. You can send a 
 onLive((m) => {
   const c = call.get();
   if (m.t === 'hello') { if (c && c.phase !== 'incoming' && c.phase !== 'preparing') sendLive({ t: 'call:join', appt: c.appt, resume: pc?.connectionState === 'connected' }); return; }
-  if (m.t === 'call:ring') { if (!c) { call.set(fresh(m.appt, m.from, m.video, 'incoming')); ring(true); } return; }
+  if (m.t === 'call:ring') { if (!c) { call.set({ ...fresh(m.appt, m.from, m.video, 'incoming'), about: m.patient.id === me.get()?.id ? undefined : m.patient.name }); ring(true); } return; }
   if (!c || m.appt !== c.appt) return;
   if (m.t === 'call:ringing' && !m.reachable) say(`${c.name} does not have the app open. We sent a notice; keep ringing or send a message.`);
   if (m.t === 'call:taken') finish();

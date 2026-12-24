@@ -1,16 +1,17 @@
 import type { FastifyRequest } from 'fastify';
 import { one } from './db.ts';
+import { isGuardian } from './family.ts';
 import { forbidden, HttpError, notFound, type User } from './http.ts';
 
 export const isClinician = (u: User) => u.role === 'doctor' || u.role === 'nurse';
 
 /**
- * Who may open a medical record: the patient, and clinicians with a reason to.
+ * Who may open a medical record: the patient, a parent or carer of a patient under 18, and clinicians with a reason to.
  * Having a visit with the patient, triaging them or registering them is a reason. Otherwise a clinician must
  * state one, which opens the record for 24 hours and is shown to the patient. Admins never see records.
  */
 export function canSeeRecord(u: User, patientId: string): boolean {
-  if (u.role === 'patient') return u.id === patientId;
+  if (u.role === 'patient') return u.id === patientId || isGuardian(u.id, patientId);
   if (!isClinician(u)) return false;
   return !!one(`SELECT 1 WHERE EXISTS (SELECT 1 FROM appointments WHERE patient_id = :p AND status != 'cancelled' AND (provider_id = :u OR triaged_by = :u))
     OR EXISTS (SELECT 1 FROM patients WHERE user_id = :p AND registered_by = :u)
@@ -23,10 +24,16 @@ export function requireRecord(req: FastifyRequest, patientId: string) {
   throw new HttpError(403, 'reason_required', 'You have no visit with this patient. Give a reason to open the record.');
 }
 
+/** Lists show the signed-in person's own things, or a child's when `?for=` names one they care for. */
+export function personFor(req: FastifyRequest, id?: string) {
+  if (id) requireRecord(req, id);
+  return id || req.user.id;
+}
+
 export function getVisit(req: FastifyRequest, id: string) {
   const a = one('SELECT * FROM appointments WHERE id = ?', id);
   const u = req.user;
-  const mine = a && (a.patient_id === u.id || a.provider_id === u.id || a.triaged_by === u.id);
+  const mine = a && ((u.role === 'patient' && canSeeRecord(u, a.patient_id)) || a.provider_id === u.id || a.triaged_by === u.id);
   const open = a && isClinician(u) && !a.provider_id && a.status === 'waiting';
   if (!a || !(mine || open)) throw notFound('That visit');
   return a;

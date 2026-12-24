@@ -2,10 +2,11 @@ import type { FastifyInstance } from 'fastify';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import { SLOT_MINUTES } from '../../shared/constants.ts';
-import { getOwnVisit, getVisit, requireRecord } from '../access.ts';
+import { getOwnVisit, getVisit, personFor, requireRecord } from '../access.ts';
 import { config } from '../config.ts';
 import { decryptBytes, encryptBytes, newId, open, seal } from '../crypto.ts';
 import { all, insert, one, run, tx } from '../db.ts';
+import { guardiansOf } from '../family.ts';
 import { ageOn, audit, conflict, forbidden, HttpError, isoDate, notFound, optText, parse, text, today } from '../http.ts';
 import { notify } from '../notify.ts';
 import { endCall, isOnline, sendTo, sendToRole } from '../realtime.ts';
@@ -27,6 +28,7 @@ const view = (a: any, forPatient: boolean) => ({
   patient: { id: a.patient_id, name: a.patient_name, age: ageOn(a.dob), sex: a.sex, county: a.county, community: a.community },
   ...(forPatient ? {} : { triage: open(a.triage_enc, 'triage'), triagedBy: a.triage_name }),
 });
+const nameOf = (id: string): string => one('SELECT name FROM users WHERE id = ?', id).name;
 const load = (id: string, forPatient = false) => view(one(`${VISIT} WHERE a.id = ?`, id), forPatient);
 
 function changed(id: string) {
@@ -80,9 +82,9 @@ export default async function (api: FastifyInstance) {
   });
 
   // --- Visits
-  api.get<{ Querystring: { scope?: string } }>('/visits', care, async (req) => {
+  api.get<{ Querystring: { scope?: string; for?: string } }>('/visits', care, async (req) => {
     const u = req.user;
-    if (u.role === 'patient') return all(`${VISIT} WHERE a.patient_id = ? ORDER BY coalesce(a.starts_at, a.created_at) DESC LIMIT 50`, u.id).map((a) => view(a, true));
+    if (u.role === 'patient') return all(`${VISIT} WHERE a.patient_id = ? ORDER BY coalesce(a.starts_at, a.created_at) DESC LIMIT 50`, personFor(req, req.query.for)).map((a) => view(a, true));
     if (req.query.scope === 'past') return all(`${VISIT} WHERE a.provider_id = ? AND a.status IN ('completed','no_show') ORDER BY a.updated_at DESC LIMIT 50`, u.id).map((a) => view(a, false));
     return all(`${VISIT} WHERE a.provider_id = ? AND (a.status IN ('waiting','in_progress') OR (a.status = 'booked' AND a.starts_at < ?)) ORDER BY coalesce(a.starts_at, a.created_at) LIMIT 100`, u.id, Date.now() + 14 * DAY).map((a) => view(a, false));
   });
@@ -92,7 +94,7 @@ export default async function (api: FastifyInstance) {
 
   api.post('/visits', care, async (req) => {
     const b = parse(z.object({ patientId: z.string().optional(), providerId: z.string().optional(), startsAt: z.number().optional(), mode, reason: text(1000), danger: z.boolean().default(false) }), req.body);
-    const patientId = req.user.role === 'patient' ? req.user.id : b.patientId ?? '';
+    const patientId = b.patientId || (req.user.role === 'patient' ? req.user.id : '');
     requireRecord(req, patientId);
     const id = newId(), now = Date.now();
     const row = { id, patient_id: patientId, mode: b.mode, reason_enc: seal(b.reason, 'reason'), created_at: now, updated_at: now };
@@ -124,7 +126,8 @@ export default async function (api: FastifyInstance) {
   api.get<P>('/visits/:id', care, async (req) => {
     const a = getVisit(req, req.params.id);
     const v: any = load(a.id, req.user.role === 'patient');
-    const other = a.patient_id === req.user.id ? a.provider_id : a.patient_id;
+    const other = req.user.role === 'patient' ? a.provider_id : a.patient_id;
+    if (req.user.role !== 'patient') v.carers = guardiansOf(a.patient_id);
     v.otherOnline = other ? isOnline(other) : false;
     if (a.status === 'waiting' && !a.provider_id) v.ahead = one(`SELECT count(*) AS n FROM appointments WHERE provider_id IS NULL AND status = 'waiting' AND created_at < ? AND needs_doctor = ?`, a.created_at, a.needs_doctor).n;
     return v;
@@ -136,7 +139,7 @@ export default async function (api: FastifyInstance) {
     if (a.status !== 'booked') return load(a.id, true);
     if (a.starts_at - Date.now() > 30 * MIN) throw new HttpError(400, 'too_early', 'You can join 30 minutes before your visit.');
     set(a.id, { status: 'waiting' });
-    notify(a.provider_id, { title: 'Patient is ready', body: `${req.user.name} is waiting for you.`, link: `/visit/${a.id}`, dedupe: `ready:${a.id}` });
+    notify(a.provider_id, { title: 'Patient is ready', body: `${nameOf(a.patient_id)} is waiting for you.`, link: `/visit/${a.id}`, dedupe: `ready:${a.id}` });
     changed(a.id);
     return load(a.id, true);
   });
@@ -171,11 +174,11 @@ export default async function (api: FastifyInstance) {
 
   api.post<P>('/visits/:id/cancel', care, async (req) => {
     const a = getVisit(req, req.params.id);
-    if (a.patient_id !== req.user.id && a.provider_id !== req.user.id) throw forbidden();
+    if (req.user.role !== 'patient' && a.provider_id !== req.user.id) throw forbidden();
     if (!['booked', 'waiting'].includes(a.status)) throw conflict('wrong_status', 'This visit can no longer be cancelled.');
     set(a.id, { status: 'cancelled' });
-    const other = a.patient_id === req.user.id ? a.provider_id : a.patient_id;
-    if (other) notify(other, { title: 'Visit cancelled', body: `${req.user.name} cancelled the visit${a.starts_at ? ` on ${when(a.starts_at)}` : ''}.`, link: other === a.patient_id ? '/book' : '/', sms: other === a.patient_id });
+    const other = req.user.role === 'patient' ? a.provider_id : a.patient_id;
+    if (other) notify(other, { title: 'Visit cancelled', body: `${req.user.role === 'patient' ? nameOf(a.patient_id) : req.user.name} cancelled the visit${a.starts_at ? ` on ${when(a.starts_at)}` : ''}.`, link: other === a.patient_id ? '/book' : '/', sms: other === a.patient_id });
     audit(req, 'visit.cancel', { patient: a.patient_id, entity: a.id });
     changed(a.id);
     return { ok: true };
@@ -192,7 +195,7 @@ export default async function (api: FastifyInstance) {
   });
 
   // --- Chat: text, photos and voice notes
-  const msgView = (m: any) => ({ seq: m.seq, id: m.id, from: m.sender_id, kind: m.kind, text: open(m.body_enc, 'message'), file: m.attachment_id, at: m.created_at });
+  const msgView = (m: any) => ({ seq: m.seq, id: m.id, from: m.sender_id, name: nameOf(m.sender_id), kind: m.kind, text: open(m.body_enc, 'message'), file: m.attachment_id, at: m.created_at });
   api.get<P & { Querystring: { after?: string } }>('/visits/:id/messages', care, async (req) => {
     const a = getVisit(req, req.params.id);
     return all('SELECT * FROM messages WHERE appointment_id = ? AND seq > ? ORDER BY seq LIMIT 500', a.id, Number(req.query.after) || 0).map(msgView);
@@ -203,7 +206,7 @@ export default async function (api: FastifyInstance) {
     insert('messages', { id, appointment_id: a.id, sender_id: req.user.id, kind: m.kind, body_enc: m.text ? seal(m.text, 'message') : null, attachment_id: m.file ?? null, created_at: Date.now() });
     const out = msgView(one('SELECT * FROM messages WHERE id = ?', id));
     for (const u of [a.patient_id, a.provider_id]) sendTo(u, { t: 'message', appt: a.id, message: out });
-    const other = req.user.id === a.patient_id ? a.provider_id : a.patient_id;
+    const other = req.user.role === 'patient' ? a.provider_id : a.patient_id;
     if (other && !isOnline(other)) {
       notify(other, { title: `Message from ${req.user.name}`, body: `${req.user.name} sent you a message. Open the app to read it.`, link: `/visit/${a.id}`, sms: other === a.patient_id, dedupe: `msg:${a.id}:${other}:${Math.floor(Date.now() / 3_600_000)}` });
     }
@@ -211,7 +214,7 @@ export default async function (api: FastifyInstance) {
   }
   function chatVisit(req: any, id: string) {
     const a = getVisit(req, id);
-    if (a.patient_id !== req.user.id && a.provider_id !== req.user.id) throw forbidden('Start the visit before you send a message.');
+    if (req.user.role !== 'patient' && a.provider_id !== req.user.id) throw forbidden('Start the visit before you send a message.');
     if (!['booked', 'waiting', 'in_progress'].includes(a.status)) throw conflict('closed', 'This visit is finished. Book a new visit to keep talking.');
     return a;
   }

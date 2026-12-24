@@ -28,6 +28,14 @@ export function go(to: string, replace = false) {
 }
 addEventListener('popstate', () => path.set(location.pathname + location.search));
 
+// --- Whose care is on screen: '' is the signed-in person, otherwise a child they look after
+const read = () => { try { return sessionStorage.getItem('for') ?? ''; } catch { return ''; } };
+export const caringFor = store(read());
+export function careFor(id: string) {
+  try { if (id) sessionStorage.setItem('for', id); else sessionStorage.removeItem('for'); } catch { /* private mode */ }
+  caringFor.set(id);
+}
+
 // --- Short messages at the bottom of the screen
 export const toast = store<{ text: string; bad?: boolean } | null>(null);
 let timer = 0;

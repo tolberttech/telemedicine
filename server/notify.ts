@@ -1,21 +1,29 @@
 import { config } from './config.ts';
 import { newId, open, seal } from './crypto.ts';
 import { all, getSettings, insert, one, run } from './db.ts';
-import { sendTo } from './realtime.ts';
+import { guardiansOf } from './family.ts';
+import { sendOnly } from './realtime.ts';
 
 interface Note { title: string; body: string; link: string; dedupe?: string; sms?: boolean }
 
 /** `sms` texts the body too. Phones are often shared, so bodies must never mention symptoms, medicines or diagnoses. */
-export function notify(userId: string, n: Note): boolean {
+/** For a child, the people caring for them are told too, with the child's name so nobody has to guess. */
+export function notify(userId: string, n: Note) {
+  for (const g of guardiansOf(userId)) {
+    const child = one('SELECT name FROM users WHERE id = ?', userId).name;
+    deliver(g.id, { ...n, title: `${child}: ${n.title}`, body: `For ${child}: ${n.body}`, link: `${n.link}?for=${userId}`, dedupe: n.dedupe && `${n.dedupe}:${g.id}` });
+  }
+  deliver(userId, n);
+}
+function deliver(userId: string, n: Note) {
   const res = run(`INSERT INTO notifications (id, user_id, title, body, link, dedupe, created_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT (dedupe) DO NOTHING`,
     newId(), userId, n.title, n.body, n.link, n.dedupe ?? null, Date.now());
-  if (!res.changes) return false;
-  sendTo(userId, { t: 'notification', title: n.title, body: n.body, link: n.link });
+  if (!res.changes) return;
+  sendOnly(userId, { t: 'notification', title: n.title, body: n.body, link: n.link });
   if (n.sms) {
     const phone = one('SELECT phone FROM users WHERE id = ? AND active = 1', userId)?.phone;
     if (phone) queueSms(phone, `${getSettings().clinicName}: ${n.body}${config.publicUrl ? ' ' + config.publicUrl : ''}`);
   }
-  return true;
 }
 
 export function queueSms(phone: string, body: string) {

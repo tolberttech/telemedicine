@@ -28,9 +28,12 @@ export async function hashPassword(pw: string) {
   const salt = randomBytes(16);
   return `s1$${salt.toString('base64')}$${(await kdf(pw, salt)).toString('base64')}`;
 }
+/** For children who are only reached through a parent's account: no password matches this. */
+export const NO_LOGIN = '!';
 const DUMMY = `s1$${randomBytes(16).toString('base64')}$${randomBytes(32).toString('base64')}`;
 /** With no stored hash it still does the work, so timing does not reveal which phone numbers have accounts. */
 export async function verifyPassword(pw: string, stored?: string) {
+  if (stored === NO_LOGIN) stored = undefined;
   const [, salt, hash] = (stored ?? DUMMY).split('$');
   return timingSafeEqual(await kdf(pw, Buffer.from(salt, 'base64')), Buffer.from(hash, 'base64')) && !!stored;
 }

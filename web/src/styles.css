@@ -121,11 +121,17 @@ input[type=checkbox], input[type=radio] { width: 24px; height: 24px; min-height:
 .veil { position: fixed; inset: 0; z-index: 60; background: rgb(15 18 45 / .6); display: grid; align-items: end; }
 .dialog { background: #fff; border-radius: 16px 16px 0 0; padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); max-height: 92vh; overflow: auto; display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); } .dialog:focus { outline: none; }
 .toast { position: fixed; z-index: 90; left: 16px; right: 16px; bottom: calc(86px + env(safe-area-inset-bottom)); max-width: 480px; margin: 0 auto; background: var(--ink); color: #fff; border-radius: var(--r); padding: 13px 16px; box-shadow: 0 6px 24px rgb(0 0 0 / .3); } .toast.bad { background: #7d1234; }
+/* Never cover the buttons that answer or end a call. */
+.in-call .toast { bottom: auto; top: 84px; }
 
 /* Sign in */
 .gate { min-height: 100vh; display: grid; grid-template-rows: auto 1fr; }
 .gate-top { background: var(--deep); color: #fff; padding: 26px 20px 22px; display: grid; gap: 8px; } .gate-top img { width: 52px; height: 52px; border-radius: 12px; } .gate-top h1 { font-size: 1.85rem; } .gate-top p { max-width: 32ch; color: #dadef5; }
 .gate-main { width: 100%; max-width: 520px; margin: 0 auto; padding: 22px 20px 40px; display: grid; gap: 18px; align-content: start; grid-template-columns: minmax(0, 1fr); }
+
+/* Caring for a child: a different colour from everything else, on every screen */
+.caring { position: sticky; top: 60px; z-index: 19; display: flex; align-items: center; gap: 10px; padding: 4px 16px; min-height: 48px; background: #ffd77a; color: #3b2700; }
+.caring button { min-height: 44px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 
 /* Patient home */
 .care { background: var(--deep); color: #fff; border-radius: var(--r); overflow: hidden; } .care > div:last-child { padding: 18px 16px; display: grid; gap: 12px; }

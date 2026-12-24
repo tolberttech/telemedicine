@@ -2,13 +2,15 @@ import type { FastifyInstance } from 'fastify';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { HISTORY_KINDS } from '../../shared/constants.ts';
-import { requireRecord } from '../access.ts';
+import { personFor, requireRecord } from '../access.ts';
 import { hashPassword, newId, open, seal } from '../crypto.ts';
 import { all, insert, one, run } from '../db.ts';
+import { guardiansOf } from '../family.ts';
 import { ageOn, audit, auditView, HttpError, notFound, parse, text } from '../http.ts';
 import { notify } from '../notify.ts';
 import { checkDob, createPatient, patientFields, phoneField } from './auth.ts';
 import { rxView } from './care.ts';
+import { checkPair, guardianByCode, link, relation } from './family.ts';
 
 type P = { Params: { id: string } };
 const kinds = z.enum(Object.keys(HISTORY_KINDS) as [keyof typeof HISTORY_KINDS]);
@@ -50,11 +52,15 @@ export default async function (api: FastifyInstance) {
 
   /** For people without a phone, or who need help signing up. */
   api.post('/patients', staff, async (req) => {
-    const b = parse(patientFields.extend({ phone: z.string().trim().default(''), consent: z.literal(true, 'The patient must agree before you register them') }), req.body);
+    const b = parse(patientFields.extend({ phone: z.string().trim().default(''), guardianCode: z.string().trim().max(20).default(''), relation: relation.default('other'), consent: z.literal(true, 'The patient must agree before you register them') }), req.body);
     checkDob(b.dob, b.guardian);
     const phone = b.phone ? parse(phoneField, b.phone) : null;
+    const guardian = b.guardianCode ? guardianByCode(b.guardianCode) : undefined;
+    if (b.guardianCode && !guardian) throw new HttpError(400, 'invalid', "No patient has that parent's code.", { field: 'guardianCode' });
+    if (guardian) checkPair(guardian, { dob: b.dob });
     const password = tempPassword();
     const { id, code } = createPatient(b, { phone, hash: await hashPassword(password), mustChange: true, by: req.user.id });
+    if (guardian) link(guardian, id, b.relation, req.user.id);
     audit(req, 'patient.register', { patient: id });
     return { id, code, password };
   });
@@ -65,7 +71,7 @@ export default async function (api: FastifyInstance) {
     auditView(req, id);
     const p = one('SELECT u.name, u.phone, p.* FROM patients p JOIN users u ON u.id = p.user_id WHERE p.user_id = ?', id);
     if (!p) throw notFound('That record');
-    const own = req.user.id === id;
+    const own = req.user.role === 'patient';
     const visits = all(`SELECT a.*, u.name AS provider, n.body_enc, n.disposition, n.signed_at FROM appointments a LEFT JOIN users u ON u.id = a.provider_id
       LEFT JOIN notes n ON n.appointment_id = a.id AND n.signed_at IS NOT NULL WHERE a.patient_id = ? AND a.status = 'completed' ORDER BY a.ended_at DESC LIMIT 50`, id)
       .map((a) => {
@@ -74,6 +80,7 @@ export default async function (api: FastifyInstance) {
       });
     return {
       patient: { id, name: p.name, phone: p.phone, code: p.code, dob: p.dob, age: ageOn(p.dob), sex: p.sex, county: p.county, community: p.community, travelTime: p.travel_time, ...open(p.private_enc, 'patient') },
+      carers: guardiansOf(id),
       history: historyView(id),
       vitals: all('SELECT v.*, u.name AS by_name FROM vitals v JOIN users u ON u.id = v.taken_by WHERE v.patient_id = ? ORDER BY v.taken_at DESC LIMIT 20', id)
         .map((v) => ({ id: v.id, at: v.taken_at, by: v.by_name, ...open(v.values_enc, 'vitals') })),
@@ -103,12 +110,12 @@ export default async function (api: FastifyInstance) {
     audit(req, 'history.add', { patient: id, entity: hid });
     return { id: hid };
   });
-  /** Hidden, never erased: a removed allergy may matter later. Patients can only remove what they added themselves. */
+  /** Hidden, never erased: a removed allergy may matter later. Patients and carers can only remove what the family added. */
   api.delete<P>('/history/:id', care, async (req) => {
     const h = one('SELECT * FROM history WHERE id = ? AND removed_at IS NULL', req.params.id);
     if (!h) throw notFound('That entry');
     requireRecord(req, h.patient_id);
-    if (req.user.role === 'patient' && h.added_by !== req.user.id) throw new HttpError(403, 'forbidden', 'Your clinician added this. Ask them to change it.');
+    if (req.user.role === 'patient' && one('SELECT role FROM users WHERE id = ?', h.added_by).role !== 'patient') throw new HttpError(403, 'forbidden', 'Your clinician added this. Ask them to change it.');
     run('UPDATE history SET removed_at = ?, removed_by = ? WHERE id = ?', Date.now(), req.user.id, h.id);
     audit(req, 'history.remove', { patient: h.patient_id, entity: h.id });
     return { ok: true };
@@ -138,9 +145,10 @@ export default async function (api: FastifyInstance) {
     notify(req.params.id, { title: 'Your record was opened', body: `${req.user.name} opened your health record. See the reason in your record.`, link: '/record' });
     return { ok: true };
   });
-  api.get('/me/access-log', { config: { roles: ['patient'] } }, async (req) => {
-    const views = all(`SELECT l.at, u.name, u.role FROM audit_log l JOIN users u ON u.id = l.actor_id WHERE l.patient_id = ? AND l.action = 'record.view' ORDER BY l.at DESC LIMIT 50`, req.user.id);
-    const grants = all('SELECT g.*, u.name, u.role FROM access_grants g JOIN users u ON u.id = g.user_id WHERE g.patient_id = ? ORDER BY g.created_at DESC LIMIT 20', req.user.id)
+  api.get<{ Querystring: { for?: string } }>('/me/access-log', { config: { roles: ['patient'] } }, async (req) => {
+    const id = personFor(req, req.query.for);
+    const views = all(`SELECT l.at, u.name, u.role FROM audit_log l JOIN users u ON u.id = l.actor_id WHERE l.patient_id = ? AND l.action = 'record.view' ORDER BY l.at DESC LIMIT 50`, id);
+    const grants = all('SELECT g.*, u.name, u.role FROM access_grants g JOIN users u ON u.id = g.user_id WHERE g.patient_id = ? ORDER BY g.created_at DESC LIMIT 20', id)
       .map((g) => ({ at: g.created_at, name: g.name, role: g.role, reason: open(g.reason_enc, 'grant') }));
     return [...views, ...grants].sort((a, b) => b.at - a.at);
   });

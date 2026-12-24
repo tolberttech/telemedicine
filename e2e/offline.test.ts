@@ -5,7 +5,7 @@ import { open, shot } from './helpers.ts';
 test('no network: the app opens, shows saved records, and sends what was written later, once', async () => {
   const p = await open('0770000006');
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
-  await p.getByRole('link', { name: 'My record' }).click();
+  await p.getByRole('link', { name: 'Record', exact: true }).click();
   await p.getByRole('heading', { name: 'Details' }).waitFor();
   await p.getByRole('link', { name: 'Visits', exact: true }).click();
   await p.locator('li', { hasText: 'Waiting' }).getByRole('link').click();
@@ -17,7 +17,7 @@ test('no network: the app opens, shows saved records, and sends what was written
   await p.getByRole('button', { name: 'Send', exact: true }).click();
   await p.getByText('Waiting for network').waitFor();
   await shot(p, 'patient-offline');
-  await p.getByRole('link', { name: 'My record' }).click();
+  await p.getByRole('link', { name: 'Record', exact: true }).click();
   await p.getByRole('heading', { name: 'Details' }).waitFor();
   await p.goto(at); // closing and opening the app must not lose the message
   await p.getByText('Waiting for network').waitFor();

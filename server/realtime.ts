@@ -1,6 +1,7 @@
 import type { WebSocket } from 'ws';
 import { newId } from './crypto.ts';
 import { one } from './db.ts';
+import { circle } from './family.ts';
 import type { User } from './http.ts';
 
 // Live events and call signalling. State is in memory, so run ONE server process.
@@ -13,10 +14,15 @@ const calls = new Map<string, Call>();
 const RING_MS = 60_000, REJOIN_MS = 45_000;
 
 const send = (c: Conn | undefined, msg: object) => { if (c && c.ws.readyState === 1) c.ws.send(JSON.stringify(msg)); };
-export function sendTo(userId: string | null | undefined, msg: object, exceptConn = '') {
-  if (userId) for (const c of byUser.get(userId) ?? []) if (c.id !== exceptConn) send(c, msg);
+/** To one person's devices. */
+export function sendOnly(userId: string, msg: object, exceptConn = '') {
+  for (const c of byUser.get(userId) ?? []) if (c.id !== exceptConn) send(c, msg);
 }
-export const isOnline = (userId: string) => !!byUser.get(userId)?.size;
+/** To a person and, for a child, the people who care for them. */
+export function sendTo(userId: string | null | undefined, msg: object, exceptConn = '') {
+  if (userId) for (const u of circle(userId)) sendOnly(u, msg, exceptConn);
+}
+export const isOnline = (userId: string) => circle(userId).some((u) => byUser.get(u)?.size);
 export function sendToRole(roles: string[], msg: object) {
   for (const c of conns.values()) if (roles.includes(c.user.role)) send(c, msg);
 }
@@ -38,12 +44,16 @@ export function endCall(appt: string, reason = 'ended') {
 const visit = (appt: unknown) => (typeof appt === 'string'
   ? one(`SELECT a.id, a.status, a.patient_id, a.provider_id FROM appointments a WHERE a.id = ?`, appt) : undefined);
 
+const nameOf = (id: string) => one('SELECT name FROM users WHERE id = ?', id)?.name;
+const ringing = (appt: string, call: Call) => ({ t: 'call:ring', appt, from: nameOf(call.callerUser), video: call.video, patient: { id: call.calleeUser, name: nameOf(call.calleeUser) } });
+
 function onMessage(c: Conn, msg: any) {
   const me = c.user.id;
   if (msg.t === 'ping') return send(c, { t: 'pong' });
   const a = visit(msg.appt);
-  if (!a || !a.provider_id || (a.patient_id !== me && a.provider_id !== me)) return;
-  const other = a.patient_id === me ? a.provider_id : a.patient_id;
+  if (!a || !a.provider_id) return;
+  const other = a.provider_id === me ? a.patient_id : a.provider_id;
+  if (a.provider_id !== me && !circle(a.patient_id).includes(me)) return;
   const call = calls.get(a.id);
 
   if (msg.t === 'call:start') {
@@ -51,7 +61,7 @@ function onMessage(c: Conn, msg: any) {
     if (call) endCall(a.id, 'restarted');
     const fresh: Call = { caller: c.id, callerUser: me, calleeUser: other, video: !!msg.video, startedAt: Date.now() };
     calls.set(a.id, fresh);
-    sendTo(other, { t: 'call:ring', appt: a.id, from: c.user.name, video: fresh.video });
+    sendTo(other, ringing(a.id, fresh));
     send(c, { t: 'call:ringing', appt: a.id, reachable: isOnline(other) });
     fresh.lost = setTimeout(() => { if (!fresh.callee) endCall(a.id, 'no_answer'); }, RING_MS);
   } else if (msg.t === 'call:join') {
@@ -59,7 +69,7 @@ function onMessage(c: Conn, msg: any) {
     const isCaller = me === call.callerUser;
     if (isCaller) call.caller = c.id;
     else {
-      sendTo(me, { t: 'call:taken', appt: a.id }, c.id);
+      sendTo(call.calleeUser, { t: 'call:taken', appt: a.id }, c.id);
       call.callee = c.id;
     }
     clearTimeout(call.lost);
@@ -78,9 +88,7 @@ function onMessage(c: Conn, msg: any) {
 function onOpen(c: Conn) {
   // Someone who opens the app while a call is ringing should still hear it.
   for (const [appt, call] of calls) {
-    if (call.calleeUser === c.user.id && !call.callee) {
-      send(c, { t: 'call:ring', appt, from: one('SELECT name FROM users WHERE id = ?', call.callerUser)?.name, video: call.video });
-    }
+    if (!call.callee && circle(call.calleeUser).includes(c.user.id)) send(c, ringing(appt, call));
   }
 }
 

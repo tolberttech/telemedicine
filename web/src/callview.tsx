@@ -17,7 +17,7 @@ export function CallView() {
   useEffect(() => { document.body.classList.toggle('in-call', !!c); if (!c) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [!!c]);
   if (!c) return null;
   const secs = c.since ? Math.floor((Date.now() - c.since) / 1000) : 0, showThem = !!c.remote && c.theirCamera && !!c.remote.getVideoTracks().length;
-  if (c.phase === 'incoming') return <div class="call" role="alertdialog" aria-label={`${c.name} is calling`}><div class="call-mid"><Avatar name={c.name} /><h2 style={{ fontSize: '1.6rem' }}>{c.name}</h2><p>{c.video ? 'Video call' : 'Voice call'}</p></div>
+  if (c.phase === 'incoming') return <div class="call" role="alertdialog" aria-label={`${c.name} is calling`}><div class="call-mid"><Avatar name={c.name} /><h2 style={{ fontSize: '1.6rem' }}>{c.name}</h2><p>{c.video ? 'Video call' : 'Voice call'}{c.about && ` about ${c.about}`}</p></div>
     <div class="call-btns"><Btn icon="x" label="Not now" cls="end" onClick={() => hangUp(true)} /><Btn icon="audio" label="Voice only" cls="yes" onClick={() => { go(`/visit/${c.appt}`); void answer(false); }} />{c.video && <Btn icon="video" label="Video" cls="yes" onClick={() => { go(`/visit/${c.appt}`); void answer(true); }} />}</div></div>;
   return <div class={`call desk ${c.small ? 'small' : ''}`} role="region" aria-label={`Call with ${c.name}`}>
     {/* Always mounted: this element also plays the other person's voice. */}

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DIAGNOSES, DISPOSITIONS, RX_VALID_DAYS } from '../../shared/constants.ts';
-import { getOwnVisit, getVisit, requireRecord } from '../access.ts';
+import { getOwnVisit, getVisit, personFor, requireRecord } from '../access.ts';
 import { humanCode, newId, open, seal } from '../crypto.ts';
 import { all, insert, one, run, tx } from '../db.ts';
 import { ageOn, audit, conflict, forbidden, HttpError, isoDate, notFound, optText, parse, text, today } from '../http.ts';
@@ -31,7 +31,7 @@ export default async function (api: FastifyInstance) {
   // --- Notes. The patient sees the diagnosis, advice and referral; the working notes stay with clinicians.
   api.get<P>('/visits/:id/summary', care, async (req) => {
     const a = getVisit(req, req.params.id);
-    const isPatient = req.user.id === a.patient_id;
+    const isPatient = req.user.role === 'patient';
     if (!isPatient) requireRecord(req, a.patient_id);
     const notes = all(`SELECT n.*, u.name FROM notes n JOIN users u ON u.id = n.author_id WHERE n.appointment_id = ? AND (n.signed_at IS NOT NULL OR n.author_id = ?)`, a.id, req.user.id).map((n) => {
       const body = open(n.body_enc, 'note');
@@ -107,7 +107,7 @@ export default async function (api: FastifyInstance) {
     if (!r) throw notFound('That prescription');
     requireRecord(req, r.patient_id);
     const p = one('SELECT u.name, p.dob, p.code FROM users u JOIN patients p ON p.user_id = u.id WHERE u.id = ?', r.patient_id);
-    return { ...rxView(r), patient: { name: p.name, age: ageOn(p.dob), code: p.code } };
+    return { ...rxView(r), patient: { id: r.patient_id, name: p.name, age: ageOn(p.dob), code: p.code } };
   });
   api.post<P>('/prescriptions/:id/cancel', clinician, async (req) => {
     const r = one('SELECT * FROM prescriptions WHERE id = ?', req.params.id);
@@ -157,9 +157,9 @@ export default async function (api: FastifyInstance) {
     sendTo(a.patient_id, { t: 'visit', appt: a.id });
     return { id };
   });
-  api.get('/follow-ups', care, async (req) => {
-    const mine = req.user.role === 'patient' ? 'patient_id' : 'provider_id';
-    return all(`SELECT f.*, u.name AS patient, p.name AS provider FROM follow_ups f JOIN users u ON u.id = f.patient_id JOIN users p ON p.id = f.provider_id WHERE f.${mine} = ? AND f.status = 'open' ORDER BY f.due_date LIMIT 100`, req.user.id)
+  api.get<{ Querystring: { for?: string } }>('/follow-ups', care, async (req) => {
+    const isPatient = req.user.role === 'patient', mine = isPatient ? 'patient_id' : 'provider_id';
+    return all(`SELECT f.*, u.name AS patient, p.name AS provider FROM follow_ups f JOIN users u ON u.id = f.patient_id JOIN users p ON p.id = f.provider_id WHERE f.${mine} = ? AND f.status = 'open' ORDER BY f.due_date LIMIT 100`, isPatient ? personFor(req, req.query.for) : req.user.id)
       .map((f) => ({ id: f.id, dueDate: f.due_date, reason: open(f.reason_enc, 'follow'), patient: { id: f.patient_id, name: f.patient }, provider: { id: f.provider_id, name: f.provider } }));
   });
   api.post<P>('/follow-ups/:id/close', clinician, async (req) => {

@@ -1,6 +1,6 @@
-import type { ComponentChildren } from 'preact';
+import { type ComponentChildren, Fragment } from 'preact';
 import { useState } from 'preact/hooks';
-import { DISPOSITIONS, HISTORY_KINDS, TRAVEL_TIMES } from '../../../shared/constants.ts';
+import { DISPOSITIONS, HISTORY_KINDS, RELATIONS, TRAVEL_TIMES } from '../../../shared/constants.ts';
 import { api, me, refresh, sendOrKeep } from '../api.ts';
 import { date, dayTime } from '../format.ts';
 import { say } from '../store.ts';
@@ -39,14 +39,14 @@ export const Allergies = ({ history }: { history: any[] }) => {
 /** The same record for the patient and the clinician, so both are talking about the same page. */
 export function RecordView({ data: r, extra }: { data: any; extra?: ComponentChildren }) {
   const [open, setOpen] = useState<'' | 'vitals' | 'history'>('');
-  const own = me.get()?.id === r.patient.id, p = r.patient, close = () => setOpen('');
+  const own = me.get()?.role === 'patient', p = r.patient, close = () => setOpen('');
   return <>
     <Allergies history={r.history} />
     <div class="grid2">
       <Card title="Health history" action={<Button kind="soft" icon="plus" onClick={() => setOpen('history')}>Add</Button>}>
         {r.history.length ? <ul class="list">{r.history.map((h: any) => <li key={h.id} class="item"><div><small>{HISTORY_KINDS[h.kind as keyof typeof HISTORY_KINDS]}</small><b>{h.text}</b><p>Added by {h.by}, {date(h.at)}</p></div>
           {(!own || h.byRole === 'patient') && <button class="iconbtn muted" aria-label={`Remove ${h.text}`} onClick={() => confirm(`Remove "${h.text}"?`) && attempt(async () => { await api('DELETE', `/history/${h.id}`); refresh('/patients'); })}><Icon name="x" size={20} /></button>}</li>)}</ul>
-          : <Empty icon="record">{own ? 'Add allergies, health conditions and medicines you take. It helps your doctor keep you safe.' : 'Nothing recorded yet. Ask about allergies first.'}</Empty>}
+          : <Empty icon="record">{own ? 'Add allergies, health conditions and medicines. It helps the doctor give safe care.' : 'Nothing recorded yet. Ask about allergies first.'}</Empty>}
       </Card>
       <Card title="Measurements" action={<Button kind="soft" icon="plus" onClick={() => setOpen('vitals')}>Add</Button>}>
         {r.vitals.length ? <ul class="list">{r.vitals.slice(0, 8).map((v: any) => <li key={v.id} class="item"><div><b class="num">{vitalsLine(v)}</b><p>{dayTime(v.at)}, by {v.by}</p></div></li>)}</ul> : <Empty icon="heart">No blood pressure, temperature or weight yet.</Empty>}
@@ -60,7 +60,8 @@ export function RecordView({ data: r, extra }: { data: any; extra?: ComponentChi
       <Card title="Details"><dl class="facts">
         <dt>Patient code</dt><dd class="num">{p.code}</dd><dt>Born</dt><dd>{date(p.dob)} ({p.age} years)</dd><dt>Sex</dt><dd>{p.sex === 'female' ? 'Female' : 'Male'}</dd>
         {p.phone && <><dt>Phone</dt><dd><a href={`tel:${p.phone}`}>{p.phone}</a></dd></>}<dt>Home</dt><dd>{[p.community, p.county].filter(Boolean).join(', ')}</dd><dt>Nearest clinic</dt><dd>{TRAVEL_TIMES[p.travelTime as keyof typeof TRAVEL_TIMES]}</dd>
-        {p.guardian && <><dt>Guardian</dt><dd>{p.guardian}</dd></>}<dt>Emergency contact</dt><dd>{p.emergencyName || p.emergencyPhone ? `${p.emergencyName} ${p.emergencyPhone}` : 'Not given'}</dd><dt>Blood group</dt><dd>{p.bloodGroup || 'Not known'}</dd></dl></Card>
+        {r.carers?.map((c: any) => <Fragment key={c.id}><dt>{RELATIONS[c.relation as keyof typeof RELATIONS]}</dt><dd>{c.name}{!own && c.phone && <>, <a href={`tel:${c.phone}`}>{c.phone}</a></>}</dd></Fragment>)}
+        {!r.carers?.length && p.guardian && <><dt>Guardian</dt><dd>{p.guardian}</dd></>}<dt>Emergency contact</dt><dd>{p.emergencyName || p.emergencyPhone ? `${p.emergencyName} ${p.emergencyPhone}` : 'Not given'}</dd><dt>Blood group</dt><dd>{p.bloodGroup || 'Not known'}</dd></dl></Card>
       {extra}
     </div>
     {open === 'vitals' && <Dialog title="Add measurements" onClose={close}><VitalsForm id={p.id} onDone={close} /></Dialog>}

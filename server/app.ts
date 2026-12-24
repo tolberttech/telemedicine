@@ -16,6 +16,7 @@ import { COOKIE, readSession } from './sessions.ts';
 import adminRoutes from './routes/admin.ts';
 import authRoutes from './routes/auth.ts';
 import careRoutes from './routes/care.ts';
+import familyRoutes from './routes/family.ts';
 import patientRoutes from './routes/patients.ts';
 import visitRoutes from './routes/visits.ts';
 
@@ -116,6 +117,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     api.get('/health', { config: { public: true } }, async () => ({ ok: !!one('SELECT 1') }));
     await api.register(authRoutes);
     await api.register(patientRoutes);
+    await api.register(familyRoutes);
     await api.register(visitRoutes);
     await api.register(careRoutes);
     await api.register(adminRoutes);

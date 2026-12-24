@@ -2,14 +2,19 @@ import { useEffect, useState } from 'preact/hooks';
 import { COUNTIES, TRAVEL_TIMES } from '../../../shared/constants.ts';
 import { clinic, me, refresh, sendOrKeep, useData } from '../api.ts';
 import { date, day, dayTime, MODE, rxCode, STATUS, time, weekday } from '../format.ts';
-import { dataSaver, go, say } from '../store.ts';
+import { caringFor, dataSaver, go, say } from '../store.ts';
 import { Area, Avatar, Button, Card, Choices, Data, Empty, Field, FormError, Icon, Link, MODES, Notice, Page, Select, Tag, useForm } from '../ui.tsx';
 import { AccountCards } from './account.tsx';
+import { FamilyCard, useChild } from './family.tsx';
 import { kept, RecordView } from './record.tsx';
 import { Medicines, RxStatus } from './start.tsx';
 
 const isOpen = (v: any) => ['waiting', 'in_progress'].includes(v.status) || (v.status === 'booked' && v.startsAt > Date.now() - 3 * 3_600_000);
 export const statusTone = (s: string) => (s === 'in_progress' || s === 'completed' ? 'good' : s === 'waiting' ? 'warn' : s === 'booked' ? 'info' : s === 'no_show' ? 'bad' : '') as any;
+
+/** Added to list addresses so they show the child on screen instead of the parent. */
+const whose = () => { const id = caringFor.get(); return id ? `?for=${id}` : ''; };
+const recordUrl = () => `/patients/${caringFor.get() || 'me'}/record`;
 
 function NextVisit({ v }: { v: any }) {
   const who = v.provider?.name ?? 'A nurse or doctor';
@@ -21,16 +26,17 @@ function NextVisit({ v }: { v: any }) {
 }
 
 export function Home() {
-  const user = me.use()!, visits = useData<any[]>('/visits'), follow = useData<any[]>('/follow-ups'), record = useData<any>('/patients/me/record');
+  const user = me.use()!, child = useChild(), visits = useData<any[]>(`/visits${whose()}`), follow = useData<any[]>(`/follow-ups${whose()}`), record = useData<any>(recordUrl());
   const next = visits.data?.filter(isOpen).sort((a, b) => (a.startsAt ?? 0) - (b.startsAt ?? 0))[0];
   const rx = record.data?.prescriptions.filter((x: any) => x.status === 'active' && x.expiresAt > Date.now()) ?? [];
-  return <Page title={`Hello, ${user.name.split(' ')[0]}`} narrow>
+  return <Page title={child ? `Care for ${child.name.split(' ')[0]}` : `Hello, ${user.name.split(' ')[0]}`} narrow>
     {next && <NextVisit v={next} />}
     <section class="care"><div class="cloth" /><div>
-      <h2>Do you need care?</h2><p>Talk by phone call, chat or video. No travel.</p>
+      <h2>{child ? `Does ${child.name.split(' ')[0]} need care?` : 'Do you need care?'}</h2><p>Talk by phone call, chat or video. No travel.</p>
       {!(next && next.kind === 'now') && <Link to="/now" class="btn main big">See a nurse or doctor now</Link>}
       <Link to="/book" class="btn soft big">Choose a doctor and time</Link>
     </div></section>
+    {!child && <FamilyCard short />}
     <Link to="/emergency" class="sos"><Icon name="alert" /><span class="grow">Emergency: what to do now</span><Icon name="right" size={18} /></Link>
     {!!follow.data?.length && <Card title="Time to check again"><ul class="list">{follow.data.map((f) => <li key={f.id}><Link to={`/book?with=${f.provider.id}`} class="item"><div><b>{f.reason}</b><p>With {f.provider.name}, by {date(f.dueDate)}</p></div><span class="tag info">Book</span></Link></li>)}</ul></Card>}
     {!!rx.length && <Card title="Medicines to collect"><ul class="list">{rx.map((x: any) => <li key={x.id}><Link to={`/rx/${x.id}`} class="item"><Icon name="pill" /><div><b>{x.items.map((m: any) => m.drug).join(', ')}</b><p>Show the code at the pharmacy before {date(x.expiresAt)}</p></div><Icon name="right" size={18} /></Link></li>)}</ul></Card>}
@@ -55,11 +61,11 @@ function Reason({ value, onChange }: { value: string; onChange: (v: string) => v
     <Area label="Tell us more" name="reason" required maxLength={1000} value={value} onInput={(e) => onChange(e.currentTarget.value)} hint="When did it start? How bad is it?" /></div>;
 }
 export function CareNow() {
-  const [signs, setSigns] = useState<string[]>([]), [step, setStep] = useState<'check' | 'danger' | 'form'>('check'), [reason, setReason] = useState('');
+  const child = useChild(), [signs, setSigns] = useState<string[]>([]), [step, setStep] = useState<'check' | 'danger' | 'form'>('check'), [reason, setReason] = useState('');
   const form = useForm(async (v) => {
     try {
-      const r = await sendOrKeep('POST', '/visits', { mode: v.mode, reason: [...signs.map((s) => `DANGER SIGN: ${s}`), reason].join('. '), danger: !!signs.length }, 'Request for care');
-      refresh('/visits');
+      const r = await sendOrKeep('POST', '/visits', { patientId: child?.id, mode: v.mode, reason: [...signs.map((s) => `DANGER SIGN: ${s}`), reason].join('. '), danger: !!signs.length }, child ? `Request for care for ${child.name}` : 'Request for care');
+      refresh('/visits', '/family');
       if (r.sent) go(`/visit/${r.data.id}`, true); else { say('No network. We will send your request as soon as you have signal.'); go('/', true); }
     } catch (e: any) { if (e.code === 'already_waiting') go(`/visit/${e.visitId}`, true); else throw e; }
   });
@@ -69,24 +75,24 @@ export function CareNow() {
       {signs.length ? <Button kind="danger" big wide onClick={() => setStep('danger')}>Yes. What should I do?</Button> : <Button big wide onClick={() => setStep('form')}>None of these</Button>}</Card>
       : step === 'danger' ? <Emergency onAlso={() => setStep('form')} />
         : <form class="stack" onSubmit={form.submit}>{!!signs.length && <Notice tone="bad">Please keep going to the hospital while you wait for a nurse.</Notice>}
-          <Card><Reason value={reason} onChange={setReason} /></Card><Card><Choices label="How do you want to talk?" name="mode" options={MODES} /></Card><FormError form={form} /><Button type="submit" big wide busy={form.busy}>Get in line</Button></form>}
+          <Card><Reason value={reason} onChange={setReason} /></Card><Card><Choices label="How do you want to talk?" name="mode" options={MODES} /></Card><FormError form={form} /><Button type="submit" big wide busy={form.busy}>{child ? `Get in line for ${child.name}` : 'Get in line'}</Button></form>}
   </Page>;
 }
 
 /** Used by patients for themselves, and by staff with `patientId`. */
-export function Book({ patientId, backTo = '/' }: { patientId?: string; backTo?: string }) {
+export function Book({ patientId, name, backTo = '/' }: { patientId?: string; name?: string; backTo?: string }) {
   const [who, setWho] = useState(new URLSearchParams(location.search).get('with') ?? ''), [dayIdx, setDay] = useState(-1), [at, setAt] = useState(0), [reason, setReason] = useState('');
   const people = useData<any[]>('/providers'), slots = useData<{ date: string; slots: number[] }[]>(who ? `/providers/${who}/slots` : null);
   const chosen = people.data?.find((p) => p.id === who);
   const idx = dayIdx >= 0 ? dayIdx : Math.max(0, slots.data?.findIndex((d) => d.slots.length) ?? 0);
   const form = useForm(async (v) => {
     try {
-      const r = await sendOrKeep('POST', '/visits', { patientId, providerId: who, startsAt: at, mode: v.mode, reason }, 'Booking');
-      refresh('/visits', '/follow-ups');
+      const r = await sendOrKeep('POST', '/visits', { patientId, providerId: who, startsAt: at, mode: v.mode, reason }, name ? `Booking for ${name}` : 'Booking');
+      refresh('/visits', '/follow-ups', '/family');
       say(r.sent ? 'Visit booked' : 'No network. Your booking is not confirmed yet. We will try when you have signal.'); go(r.sent ? `/visit/${r.data.id}` : backTo, true);
     } catch (e: any) { if (e.code === 'slot_taken') { setAt(0); void slots.reload(); } throw e; }
   });
-  return <Page title="Book a visit" back={backTo} narrow>
+  return <Page title={name ? `Book a visit for ${name}` : 'Book a visit'} back={backTo} narrow>
     {!who ? <Card title="Who do you want to see?"><Data of={people} blank={<Empty icon="users">No doctors or nurses are listed yet.</Empty>}>{(list) => <ul class="list">{list.map((p) => <li key={p.id}><button type="button" class="item" onClick={() => setWho(p.id)}><Avatar name={p.name} /><div><b>{p.name}</b><p>{[p.role === 'nurse' ? 'Nurse' : 'Doctor', p.specialty].filter(Boolean).join(', ')}</p><p>Speaks {p.languages}</p></div>{p.next ? <Tag tone="good">{day(p.next)}</Tag> : <Tag>No times</Tag>}</button></li>)}</ul>}</Data></Card>
       : <form class="stack" onSubmit={form.submit}>
         <Card><div class="row"><Avatar name={chosen?.name ?? ''} /><div class="grow"><b>{chosen?.name}</b><p class="muted">{chosen?.specialty}</p></div><Button kind="plain" onClick={() => { setWho(''); setAt(0); setDay(-1); }}>Change</Button></div></Card>
@@ -98,17 +104,17 @@ export function Book({ patientId, backTo = '/' }: { patientId?: string; backTo?:
 }
 
 export function Visits() {
-  const visits = useData<any[]>('/visits');
+  const child = useChild(), visits = useData<any[]>(`/visits${whose()}`);
   const row = (v: any) => <li key={v.id}><Link to={`/visit/${v.id}`} class="item"><Icon name={v.mode} /><div><b>{v.startsAt ? dayTime(v.startsAt) : dayTime(v.createdAt)}</b><p>{v.provider?.name ?? 'Next free nurse or doctor'}</p></div><Tag tone={statusTone(v.status)}>{STATUS[v.status as keyof typeof STATUS]}</Tag></Link></li>;
-  return <Page title="My visits" narrow actions={<Link to="/book" class="btn main"><Icon name="plus" size={20} />Book</Link>}><Data of={visits} blank={<Empty icon="calendar" action={<Link to="/now" class="btn main">See someone now</Link>}>You have no visits yet.</Empty>}>{(all) => {
+  return <Page title={child ? `Visits for ${child.name}` : 'My visits'} narrow actions={<Link to="/book" class="btn main"><Icon name="plus" size={20} />Book</Link>}><Data of={visits} blank={<Empty icon="calendar" action={<Link to="/now" class="btn main">See someone now</Link>}>No visits yet.</Empty>}>{(all) => {
     const [open, past] = [all.filter(isOpen).sort((a, b) => (a.startsAt ?? 0) - (b.startsAt ?? 0)), all.filter((v) => !isOpen(v))];
     return <>{!!open.length && <Card title="Coming up"><ul class="list">{open.map(row)}</ul></Card>}{!!past.length && <Card title="Before"><ul class="list">{past.map(row)}</ul></Card>}</>;
   }}</Data></Page>;
 }
 
 export function MyRecord() {
-  const r = useData('/patients/me/record'), log = useData<any[]>('/me/access-log');
-  return <Page title="My health record"><Data of={r}>{(d) => <RecordView data={d} extra={<Card title="Who opened my record"><Data of={log} blank={<Empty icon="users">Nobody has opened your record yet.</Empty>}>{(l) => <ul class="list">{l.slice(0, 15).map((x) => <li class="item" key={`${x.at}${x.name}`}><div><b>{x.name}</b><p>{x.role === 'nurse' ? 'Nurse' : 'Doctor'}, {dayTime(x.at)}</p>{x.reason && <p>Reason given: {x.reason}</p>}</div></li>)}</ul>}</Data></Card>} />}</Data></Page>;
+  const child = useChild(), r = useData(recordUrl()), log = useData<any[]>(`/me/access-log${whose()}`);
+  return <Page title={child ? `Health record of ${child.name}` : 'My health record'}><Data of={r}>{(d) => <RecordView data={d} extra={<Card title="Who opened this record"><Data of={log} blank={<Empty icon="users">Nobody has opened this record yet.</Empty>}>{(l) => <ul class="list">{l.slice(0, 15).map((x) => <li class="item" key={`${x.at}${x.name}`}><div><b>{x.name}</b><p>{x.role === 'nurse' ? 'Nurse' : x.role === 'doctor' ? 'Doctor' : 'Family'}, {dayTime(x.at)}</p>{x.reason && <p>Reason given: {x.reason}</p>}</div></li>)}</ul>}</Data></Card>} />}</Data></Page>;
 }
 
 export function RxPage({ id }: { id: string }) {
@@ -127,14 +133,14 @@ export function RxPage({ id }: { id: string }) {
 }
 
 export function PatientProfile() {
-  const user = me.use()!, r = useData('/patients/me/record'), [saver, setSaver] = useState(dataSaver.get());
-  const form = useForm(async (v) => { await kept(await sendOrKeep('PATCH', '/patients/me/profile', v, 'My details'), 'Saved'); });
-  return <Page title="My profile" narrow>
-    <Card><div class="row"><Avatar name={user.name} /><div class="grow"><b>{user.name}</b><p class="muted">{user.phone ?? 'No phone number'}</p></div><div><small>Patient code</small><p><b>{user.code}</b></p></div></div></Card>
-    <Card><label class="checkline"><input type="checkbox" checked={saver} onChange={(e) => { dataSaver.set(e.currentTarget.checked); setSaver(e.currentTarget.checked); }} /><span>Save data<small>Uses a small, low-quality picture on video calls.</small></span></label></Card>
-    <Data of={r}>{({ patient: p }) => <Card title="My details"><form class="stack" onSubmit={form.submit}><Select label="County" name="county" options={COUNTIES} value={p.county} required /><Field label="Town, village or community" name="community" value={p.community} maxLength={120} /><Select label="Time to nearest clinic" name="travelTime" options={TRAVEL_TIMES} value={p.travelTime} required />
+  const user = me.use()!, child = useChild(), id = child?.id ?? 'me', r = useData(recordUrl()), [saver, setSaver] = useState(dataSaver.get());
+  const form = useForm(async (v) => { await kept(await sendOrKeep('PATCH', `/patients/${id}/profile`, v, child ? `Details for ${child.name}` : 'My details'), 'Saved'); });
+  return <Page title={child ? `Details for ${child.name}` : 'My profile'} narrow>
+    {!child && <><Card><div class="row"><Avatar name={user.name} /><div class="grow"><b>{user.name}</b><p class="muted">{user.phone ?? 'No phone number'}</p></div><div><small>Patient code</small><p><b>{user.code}</b></p></div></div></Card>
+    <Card><label class="checkline"><input type="checkbox" checked={saver} onChange={(e) => { dataSaver.set(e.currentTarget.checked); setSaver(e.currentTarget.checked); }} /><span>Save data<small>Uses a small, low-quality picture on video calls.</small></span></label></Card><FamilyCard /></>}
+    <Data of={r}>{({ patient: p }) => <Card title={child ? 'Details' : 'My details'}><form class="stack" onSubmit={form.submit}><Select label="County" name="county" options={COUNTIES} value={p.county} required /><Field label="Town, village or community" name="community" value={p.community} maxLength={120} /><Select label="Time to nearest clinic" name="travelTime" options={TRAVEL_TIMES} value={p.travelTime} required />
       <Field label="Emergency contact's name" name="emergencyName" value={p.emergencyName} maxLength={100} /><Field label="Emergency contact's phone" name="emergencyPhone" type="tel" value={p.emergencyPhone} maxLength={30} /><input type="hidden" name="guardian" value={p.guardian} /><Select label="Blood group" name="bloodGroup" options={['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-']} blank="I do not know" value={p.bloodGroup} />
-      <FormError form={form} /><Button type="submit" wide busy={form.busy}>Save my details</Button></form></Card>}</Data>
-    <AccountCards />
+      <FormError form={form} /><Button type="submit" wide busy={form.busy}>{child ? 'Save details' : 'Save my details'}</Button></form></Card>}</Data>
+    {!child && <AccountCards />}
   </Page>;
 }

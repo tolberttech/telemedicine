@@ -36,16 +36,16 @@ function SignIn() {
 }
 
 /** Shared by patients signing up and by staff signing someone up. */
-export function PatientFields({ dob, setDob, short }: { dob: string; setDob: (d: string) => void; short?: boolean }) {
+export function PatientFields({ dob, setDob, short, child: own, home }: { dob: string; setDob: (d: string) => void; short?: boolean; /** Added by a parent, who is the guardian already. */ child?: boolean; home?: { county: string; community: string; travelTime: string } }) {
   const child = dob && Date.parse(dob) > Date.now() - 18 * 365.25 * 86_400_000;
   return <>
     <Field label="Full name" name="name" required maxLength={100} autocomplete={short ? 'off' : 'name'} />
     <Field label="Date of birth" name="dob" type="date" required max={ymd()} min="1900-01-01" value={dob} onInput={(e: any) => setDob(e.currentTarget.value)} hint="If you do not know the day, choose the 1st of January." />
-    {child && <Field label="Parent or guardian's name" name="guardian" required maxLength={100} />}
+    {child && !own && <Field label="Parent or guardian's name" name="guardian" required maxLength={100} />}
     <Choices label="Sex" name="sex" options={[{ value: 'female', label: 'Female' }, { value: 'male', label: 'Male' }]} />
-    <Select label="County" name="county" options={COUNTIES} blank="Choose a county" required />
-    <Field label="Town, village or community" name="community" maxLength={120} />
-    <Choices label="How long does it take to reach the nearest clinic?" name="travelTime" options={Object.entries(TRAVEL_TIMES).map(([value, label]) => ({ value, label }))} />
+    <Select label="County" name="county" options={COUNTIES} blank="Choose a county" required value={home?.county} />
+    <Field label="Town, village or community" name="community" maxLength={120} value={home?.community} />
+    {home ? <input type="hidden" name="travelTime" value={home.travelTime} /> : <Choices label="How long does it take to reach the nearest clinic?" name="travelTime" options={Object.entries(TRAVEL_TIMES).map(([value, label]) => ({ value, label }))} />}
   </>;
 }
 function Register() {

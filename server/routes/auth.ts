@@ -1,4 +1,4 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { createHmac, randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { COUNTIES, normalizePhone, TRAVEL_TIMES } from '../../shared/constants.ts';
@@ -54,6 +54,13 @@ export function createPatient(p: z.infer<typeof patientFields>, o: { phone: stri
   return { id, code };
 }
 
+/** Eight wrong passwords lock the account for 15 minutes, wherever they were typed. */
+export function noteWrongLogin(req: FastifyRequest, u: { id: string; failed: number; locked_until: number }) {
+  const failed = u.failed + 1;
+  run('UPDATE users SET failed = ?, locked_until = ? WHERE id = ?', failed >= 8 ? 0 : failed, failed >= 8 ? Date.now() + 15 * 60_000 : u.locked_until, u.id);
+  audit(req, 'login.fail', { entity: u.id, ...(req.user ? {} : { actor: u.id }) });
+}
+
 function whoami(u: Pick<User, 'id' | 'role' | 'name' | 'phone' | 'must_change' | 'totp_on'>) {
   const base = { id: u.id, role: u.role, name: u.name, phone: u.phone, mustChange: !!u.must_change, twoFactor: !!u.totp_on, mustSet2fa: config.requireStaff2fa && u.role !== 'patient' && !u.totp_on };
   if (u.role === 'patient') return { ...base, code: one('SELECT code FROM patients WHERE user_id = ?', u.id)?.code };
@@ -83,12 +90,7 @@ export default async function (api: FastifyInstance) {
     const u = phone ? one('SELECT * FROM users WHERE phone = ?', phone)
       : one('SELECT u.* FROM users u JOIN patients p ON p.user_id = u.id WHERE p.code = ?', b.login.toUpperCase().replace(/[^A-Z0-9]/g, ''));
     const wrong = () => new HttpError(401, 'wrong_login', 'The number or password is not right.');
-    const fail = () => {
-      if (!u) return;
-      const failed = u.failed + 1;
-      run('UPDATE users SET failed = ?, locked_until = ? WHERE id = ?', failed >= 8 ? 0 : failed, failed >= 8 ? Date.now() + 15 * 60_000 : u.locked_until, u.id);
-      audit(req, 'login.fail', { actor: u.id });
-    };
+    const fail = () => { if (u) noteWrongLogin(req, u); };
     const ok = await verifyPassword(b.password, u?.password_hash);
     if (u && u.locked_until > Date.now()) throw new HttpError(429, 'locked', 'Too many wrong tries. Wait 15 minutes, then try again.');
     if (!u || !ok || !u.active) { fail(); throw wrong(); }

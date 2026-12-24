@@ -129,6 +129,14 @@ CREATE TABLE idempotency (
   PRIMARY KEY (user_id, key)
 );
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`, `
+CREATE TABLE family_links (
+  guardian_id TEXT NOT NULL REFERENCES patients(user_id), child_id TEXT NOT NULL REFERENCES patients(user_id), relation TEXT NOT NULL,
+  created_at INTEGER NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), ended_at INTEGER, CHECK (guardian_id != child_id)
+);
+CREATE UNIQUE INDEX family_current ON family_links(guardian_id, child_id) WHERE ended_at IS NULL;
+CREATE INDEX family_child ON family_links(child_id);
+CREATE TABLE family_codes (child_id TEXT PRIMARY KEY REFERENCES patients(user_id), code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
 `];
 
 const version = db.pragma('user_version', { simple: true }) as number;
