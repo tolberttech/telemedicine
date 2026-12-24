@@ -1,12 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DIAGNOSES, DISPOSITIONS, RX_VALID_DAYS } from '../../shared/constants.ts';
-import { getOwnVisit, getVisit, personFor, requireRecord } from '../access.ts';
+import { getOwnVisit, getVisit, hiddenFrom, personFor, requireRecord } from '../access.ts';
 import { humanCode, newId, open, seal } from '../crypto.ts';
 import { all, insert, one, run, tx } from '../db.ts';
+import type { About } from '../family.ts';
 import { ageOn, audit, conflict, forbidden, HttpError, isoDate, notFound, optText, parse, text, today } from '../http.ts';
-import { notify } from '../notify.ts';
-import { endCall, sendTo } from '../realtime.ts';
+import { notifyPatient } from '../notify.ts';
+import { endCall, sendPatient } from '../realtime.ts';
 import { allergyMatches } from '../safety.ts';
 
 type P = { Params: { id: string } };
@@ -15,6 +16,8 @@ const DAY = 86_400_000;
 const noteBody = z.object({ complaint: optText(4000), findings: optText(4000), diagnosis: z.union([z.enum(DIAGNOSES), z.literal('')]).default(''), diagnosisDetail: optText(500), plan: optText(4000), advice: optText(2000), referTo: optText(200) });
 const disposition = z.enum(Object.keys(DISPOSITIONS) as [keyof typeof DISPOSITIONS]);
 const rxItem = z.object({ drug: text(120, 2), strength: text(60), form: text(40), dose: text(80), frequency: text(80), days: z.number().int().min(1, 'Days must be 1 or more').max(180, 'Days cannot be more than 180'), quantity: text(40), instructions: optText(300) });
+
+const visitOf = (r: { appointment_id: string }) => one('SELECT patient_id, private FROM appointments WHERE id = ?', r.appointment_id) as About;
 
 export function rxView(r: any) {
   const by = one('SELECT u.name, p.title, p.licence_no, p.facility FROM users u LEFT JOIN providers p ON p.user_id = u.id WHERE u.id = ?', r.prescriber_id);
@@ -72,8 +75,8 @@ export default async function (api: FastifyInstance) {
     });
     endCall(a.id, 'finished');
     audit(req, 'note.sign', { patient: a.patient_id, entity: a.id });
-    notify(a.patient_id, { title: 'Visit finished', body: `${req.user.name} has written your advice. Open the app to read it.`, link: `/visit/${a.id}`, sms: true });
-    sendTo(a.patient_id, { t: 'visit', appt: a.id });
+    notifyPatient(a, { title: 'Visit finished', body: `${req.user.name} has written your advice. Open the app to read it.`, link: `/visit/${a.id}`, sms: true });
+    sendPatient(a, { t: 'visit', appt: a.id });
     return { ok: true };
   });
   api.post<P>('/visits/:id/addendum', clinician, async (req) => {
@@ -98,14 +101,15 @@ export default async function (api: FastifyInstance) {
     const id = newId(), now = Date.now(), code = humanCode(10);
     insert('prescriptions', { id, code, appointment_id: a.id, patient_id: a.patient_id, prescriber_id: req.user.id, items_enc: seal(b.items, 'rx'), override_enc: warnings.length ? seal(b.overrideReason, 'override') : null, created_at: now, expires_at: now + RX_VALID_DAYS * DAY });
     audit(req, warnings.length ? 'rx.create_allergy_override' : 'rx.create', { patient: a.patient_id, entity: id });
-    notify(a.patient_id, { title: 'New prescription', body: `${req.user.name} sent you a prescription. Open the app and show the code at the pharmacy.`, link: `/rx/${id}`, sms: true });
-    sendTo(a.patient_id, { t: 'visit', appt: a.id });
+    notifyPatient(a, { title: 'New prescription', body: `${req.user.name} sent you a prescription. Open the app and show the code at the pharmacy.`, link: `/rx/${id}`, sms: true });
+    sendPatient(a, { t: 'visit', appt: a.id });
     return rxView(one('SELECT * FROM prescriptions WHERE id = ?', id));
   });
   api.get<P>('/prescriptions/:id', care, async (req) => {
     const r = one('SELECT * FROM prescriptions WHERE id = ?', req.params.id);
     if (!r) throw notFound('That prescription');
     requireRecord(req, r.patient_id);
+    if (hiddenFrom(req.user, visitOf(r))) throw notFound('That prescription');
     const p = one('SELECT u.name, p.dob, p.code FROM users u JOIN patients p ON p.user_id = u.id WHERE u.id = ?', r.patient_id);
     return { ...rxView(r), patient: { id: r.patient_id, name: p.name, age: ageOn(p.dob), code: p.code } };
   });
@@ -114,7 +118,7 @@ export default async function (api: FastifyInstance) {
     if (!r || r.prescriber_id !== req.user.id) throw notFound('That prescription');
     if (!run(`UPDATE prescriptions SET status = 'cancelled' WHERE id = ? AND status = 'active'`, r.id).changes) throw conflict('wrong_status', 'This prescription was already used or cancelled.');
     audit(req, 'rx.cancel', { patient: r.patient_id, entity: r.id });
-    notify(r.patient_id, { title: 'Prescription cancelled', body: `${req.user.name} cancelled a prescription. Do not use the old code.`, link: `/rx/${r.id}`, sms: true });
+    notifyPatient(visitOf(r), { title: 'Prescription cancelled', body: `${req.user.name} cancelled a prescription. Do not use the old code.`, link: `/rx/${r.id}`, sms: true });
     return { ok: true };
   });
 
@@ -142,7 +146,7 @@ export default async function (api: FastifyInstance) {
       throw conflict('not_active', 'This prescription was already used, cancelled or has expired.');
     }
     audit(req, 'rx.dispense', { patient: r.patient_id, entity: r.id, detail: b.pharmacy });
-    notify(r.patient_id, { title: 'Medicine given', body: `Your prescription was filled at ${b.pharmacy}.`, link: `/rx/${r.id}` });
+    notifyPatient(visitOf(r), { title: 'Medicine given', body: `Your prescription was filled at ${b.pharmacy}.`, link: `/rx/${r.id}` });
     return counterView(byCode(b.code));
   });
 
@@ -154,13 +158,13 @@ export default async function (api: FastifyInstance) {
     const id = newId();
     insert('follow_ups', { id, patient_id: a.patient_id, provider_id: req.user.id, appointment_id: a.id, due_date: b.dueDate, reason_enc: seal(b.reason, 'follow'), created_at: Date.now() });
     audit(req, 'followup.create', { patient: a.patient_id, entity: id });
-    sendTo(a.patient_id, { t: 'visit', appt: a.id });
+    sendPatient(a, { t: 'visit', appt: a.id });
     return { id };
   });
   api.get<{ Querystring: { for?: string } }>('/follow-ups', care, async (req) => {
     const isPatient = req.user.role === 'patient', mine = isPatient ? 'patient_id' : 'provider_id';
-    return all(`SELECT f.*, u.name AS patient, p.name AS provider FROM follow_ups f JOIN users u ON u.id = f.patient_id JOIN users p ON p.id = f.provider_id WHERE f.${mine} = ? AND f.status = 'open' ORDER BY f.due_date LIMIT 100`, isPatient ? personFor(req, req.query.for) : req.user.id)
-      .map((f) => ({ id: f.id, dueDate: f.due_date, reason: open(f.reason_enc, 'follow'), patient: { id: f.patient_id, name: f.patient }, provider: { id: f.provider_id, name: f.provider } }));
+    return all(`SELECT f.*, u.name AS patient, p.name AS provider, a.private FROM follow_ups f JOIN appointments a ON a.id = f.appointment_id JOIN users u ON u.id = f.patient_id JOIN users p ON p.id = f.provider_id WHERE f.${mine} = ? AND f.status = 'open' ORDER BY f.due_date LIMIT 100`, isPatient ? personFor(req, req.query.for) : req.user.id)
+      .filter((f) => !hiddenFrom(req.user, f)).map((f) => ({ id: f.id, private: !!f.private, dueDate: f.due_date, reason: open(f.reason_enc, 'follow'), patient: { id: f.patient_id, name: f.patient }, provider: { id: f.provider_id, name: f.provider } }));
   });
   api.post<P>('/follow-ups/:id/close', clinician, async (req) => {
     const b = parse(z.object({ status: z.enum(['done', 'cancelled']) }), req.body);

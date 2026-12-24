@@ -4,7 +4,7 @@ import { api, me, refresh, useData } from '../api.ts';
 import { date, dayTime, MODE, STATUS } from '../format.ts';
 import { live } from '../live.ts';
 import { careFor, go, say } from '../store.ts';
-import { attempt, Button, Card, Data, Link, Notice, Page, Tag } from '../ui.tsx';
+import { attempt, Button, Card, Data, Link, Notice, Page, PrivateTag, Tag } from '../ui.tsx';
 import { Chat } from './chat.tsx';
 import { statusTone } from './patient.tsx';
 import { Medicines, RxStatus } from './start.tsx';
@@ -20,6 +20,12 @@ function Advice({ id }: { id: string }) {
   </>}</Data>;
 }
 
+function PrivacyCard({ v }: { v: any }) {
+  const set = (on: boolean) => attempt(async () => { await api('POST', `/visits/${v.id}/private`, { private: on }); say(on ? 'This visit is private' : 'Your parents can see this visit'); refresh('/visits', '/patients'); });
+  return <Card>{v.private ? <><p><b>Only you and your health workers can see this visit.</b> <span class="muted">If your life or someone else's is in danger, they may need to tell someone who can help.</span></p><Button kind="plain" onClick={() => confirm('Let your parents see this visit, its advice and its medicines?') && set(false)}>Share it with my parents</Button></>
+    : <><p>If your parents use this app for you, they can see this visit.</p><Button kind="soft" icon="lock" onClick={() => set(true)}>Keep it private</Button></>}</Card>;
+}
+
 export function PatientVisit({ id }: { id: string }) {
   const visit = useData(`/visits/${id}`), isLive = live.use(), [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => { tick((n) => n + 1); if (!isLive && !document.hidden) void visit.reload(); }, 20_000); return () => clearInterval(t); }, [isLive, id]);
@@ -30,7 +36,8 @@ export function PatientVisit({ id }: { id: string }) {
   return <Page title={visit.data?.provider ? visit.data.provider.name : 'Your visit'} back="/visits" narrow><Data of={visit}>{(v) => {
     const early = v.startsAt - Date.now() > 30 * 60_000;
     return <>
-      <div class="row"><Tag tone={statusTone(v.status)}>{STATUS[v.status as keyof typeof STATUS]}</Tag><span class="muted">{MODE[v.mode as keyof typeof MODE]}{v.startsAt && `, ${dayTime(v.startsAt)}`}</span></div>
+      <div class="row"><Tag tone={statusTone(v.status)}>{STATUS[v.status as keyof typeof STATUS]}</Tag><span class="muted">{MODE[v.mode as keyof typeof MODE]}{v.startsAt && `, ${dayTime(v.startsAt)}`}</span>{v.private && <PrivateTag />}</div>
+      {v.mayBePrivate && v.patient.id === me.get()?.id && v.status !== 'cancelled' && <PrivacyCard v={v} />}
       {v.status === 'booked' && <Card title={early ? `See you ${dayTime(v.startsAt)}` : 'It is almost time'}><p>{early ? 'You can join 30 minutes before. Charge your phone and find a place with good network where you can talk privately.' : 'Find a quiet, private place. Tap the button so we know you are here.'}</p>
         <div class="row">{!early && <Button big icon="check" onClick={() => act('ready', 'Good. Please wait here.')}>I am ready</Button>}<Button kind="soft" onClick={() => confirm('Cancel this visit?') && act('cancel', 'Visit cancelled').then(() => go('/visits', true))}>Cancel visit</Button></div></Card>}
       {v.status === 'waiting' && <Notice icon="clock"><b>{v.provider ? `${v.provider.name} knows you are here.` : v.ahead > 0 ? `${v.ahead} ${v.ahead === 1 ? 'person is' : 'people are'} ahead of you` : 'You are next'}</b><span>Keep this app open. {v.mode === 'chat' ? 'They will write to you here.' : 'Your phone will ring here.'} Urgent patients are seen first.</span>

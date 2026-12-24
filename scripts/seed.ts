@@ -41,6 +41,8 @@ tx(() => {
   ];
   const joy = patient('Joy Dolo', null, `${new Date(now).getUTCFullYear() - 5}-03-04`, 'female', 'Lofa', 'Zorzor', 'over_3h');
   insert('family_links', { guardian_id: people[0], child_id: joy, relation: 'mother', created_at: now, created_by: people[0] });
+  const tina = patient('Tina Dolo', '+231770000009', `${new Date(now).getUTCFullYear() - 16}-01-15`, 'female', 'Lofa', 'Zorzor', 'over_3h');
+  insert('family_links', { guardian_id: people[0], child_id: tina, relation: 'mother', created_at: now, created_by: people[0] });
   const [martha, joseph, hawa, samuel] = people, [kollie, weah] = staff;
   const visit = (o: Record<string, unknown>) => { const id = newId(); insert('appointments', { id, updated_at: now, created_at: now, kind: 'now', mode: 'audio', status: 'waiting', ...o }); return id; };
   const note = (visitId: string, author: string, body: object, disposition: string, at: number) =>
@@ -70,4 +72,5 @@ console.log(`Demo ready. Every password is: ${PASSWORD}
   Admin    0770000001
   Doctor   0770000002
   Nurse    0770000003
-  Patient  0770000004`);
+  Patient  0770000004  (mother of Joy, 5, and Tina, 16)
+  Teenager 0770000009`);

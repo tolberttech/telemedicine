@@ -12,7 +12,7 @@ const ICONS = {
   camOff: 'M3 6h3M10 6h5v5M15 14v4H3V6M15 10l6-3v10l-3-1.500M3 3l18 18', flip: 'M4 9a8 8 0 0114-3l2 2M20 4v4h-4M20 15a8 8 0 01-14 3l-2-2M4 20v-4h4', bell: 'M6 17V11a6 6 0 0112 0v6l2 1H4zM10 21h4',
   x: 'M6 6l12 12M18 6L6 18', check: 'M5 13l5 5L20 7', alert: 'M12 4l9 16H3zM12 10v5M12 17.500v.5', pill: 'M5 13l8-8a4.200 4.200 0 016 6l-8 8a4.200 4.200 0 01-6-6zM9 9l6 6', clock: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v5l3 2',
   search: 'M11 18a7 7 0 100-14 7 7 0 000 14zM16 16l5 5', plus: 'M12 5v14M5 12h14', chart: 'M4 20h16M7 17v-5M12 17V6M17 17v-8', list: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', gear: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 9.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5zM9 19.500a2.500 2.500 0 100-5 2.500 2.500 0 000 5z',
-  camera: 'M4 8h4l2-3h4l2 3h4v11H4zM12 16.500a3 3 0 100-6 3 3 0 000 6z', back: 'M14 5l-7 7 7 7', right: 'M9 5l7 7-7 7', download: 'M12 4v11M7 11l5 5 5-5M4 20h16', noNet: 'M3 3l18 18M8.500 15.500a5 5 0 017 0M5 12a10 10 0 015-2.700M14 9.300a10 10 0 015 2.700M2 8.500a15 15 0 015-3M11 4.500a15 15 0 0111 4M12 19.500h.01', small: 'M20 4l-7 7M13 5v6h6M4 20l7-7M11 19v-6H5', out: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9', heart: 'M12 20S4 15 4 9a4 4 0 018-1 4 4 0 018 1c0 6-8 11-8 11z',
+  camera: 'M4 8h4l2-3h4l2 3h4v11H4zM12 16.500a3 3 0 100-6 3 3 0 000 6z', back: 'M14 5l-7 7 7 7', right: 'M9 5l7 7-7 7', download: 'M12 4v11M7 11l5 5 5-5M4 20h16', noNet: 'M3 3l18 18M8.500 15.500a5 5 0 017 0M5 12a10 10 0 015-2.700M14 9.300a10 10 0 015 2.700M2 8.500a15 15 0 015-3M11 4.500a15 15 0 0111 4M12 19.500h.01', small: 'M20 4l-7 7M13 5v6h6M4 20l7-7M11 19v-6H5', out: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 017 0v3', heart: 'M12 20S4 15 4 9a4 4 0 018-1 4 4 0 018 1c0 6-8 11-8 11z',
 } as const;
 export type IconName = keyof typeof ICONS;
 export const Icon = ({ name, size = 24 }: { name: IconName; size?: number }) => (
@@ -48,6 +48,8 @@ export const Card = ({ title, action, children, class: c = '' }: { title?: strin
   <section class={`card ${c}`}>{title && <header class="card-head"><h2>{title}</h2>{action}</header>}{children}</section>
 );
 export const Tag = ({ tone = '', children }: { tone?: '' | 'good' | 'warn' | 'bad' | 'info'; children: ComponentChildren }) => <span class={`tag ${tone}`}>{children}</span>;
+/** Always a word as well as a colour and a lock, so staff cannot miss it. */
+export const PrivateTag = () => <Tag tone="warn"><Icon name="lock" size={15} />Private</Tag>;
 export const Notice = ({ tone = 'info', icon = 'alert', children }: { tone?: 'info' | 'warn' | 'bad' | 'good'; icon?: IconName; children: ComponentChildren }) => <div class={`notice ${tone}`} role={tone === 'bad' ? 'alert' : undefined}><Icon name={icon} /><div>{children}</div></div>;
 export const Empty = ({ icon, children, action }: { icon: IconName; children: ComponentChildren; action?: ComponentChildren }) => <div class="empty"><Icon name={icon} size={32} /><p>{children}</p>{action}</div>;
 

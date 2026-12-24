@@ -63,7 +63,7 @@ export function noteWrongLogin(req: FastifyRequest, u: { id: string; failed: num
 
 function whoami(u: Pick<User, 'id' | 'role' | 'name' | 'phone' | 'must_change' | 'totp_on'>) {
   const base = { id: u.id, role: u.role, name: u.name, phone: u.phone, mustChange: !!u.must_change, twoFactor: !!u.totp_on, mustSet2fa: config.requireStaff2fa && u.role !== 'patient' && !u.totp_on };
-  if (u.role === 'patient') return { ...base, code: one('SELECT code FROM patients WHERE user_id = ?', u.id)?.code };
+  if (u.role === 'patient') { const p = one('SELECT code, dob FROM patients WHERE user_id = ?', u.id)!; return { ...base, code: p.code, age: ageOn(p.dob) }; }
   if (u.role === 'admin') return base;
   const p = one('SELECT title, can_prescribe FROM providers WHERE user_id = ?', u.id);
   return { ...base, title: p?.title, canPrescribe: !!p?.can_prescribe };

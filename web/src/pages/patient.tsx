@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import { COUNTIES, TRAVEL_TIMES } from '../../../shared/constants.ts';
-import { clinic, me, refresh, sendOrKeep, useData } from '../api.ts';
+import { clinic, isTeen, me, refresh, sendOrKeep, useData } from '../api.ts';
 import { date, day, dayTime, MODE, rxCode, STATUS, time, weekday } from '../format.ts';
 import { caringFor, dataSaver, go, say } from '../store.ts';
-import { Area, Avatar, Button, Card, Choices, Data, Empty, Field, FormError, Icon, Link, MODES, Notice, Page, Select, Tag, useForm } from '../ui.tsx';
+import { Area, Avatar, Button, Card, Choices, Data, Empty, Field, FormError, Icon, Link, MODES, Notice, Page, PrivateTag, Select, Tag, useForm } from '../ui.tsx';
 import { AccountCards } from './account.tsx';
-import { FamilyCard, useChild } from './family.tsx';
+import { FamilyCard, KeepPrivate, TeenNote, useChild } from './family.tsx';
 import { kept, RecordView } from './record.tsx';
 import { Medicines, RxStatus } from './start.tsx';
 
@@ -64,7 +64,7 @@ export function CareNow() {
   const child = useChild(), [signs, setSigns] = useState<string[]>([]), [step, setStep] = useState<'check' | 'danger' | 'form'>('check'), [reason, setReason] = useState('');
   const form = useForm(async (v) => {
     try {
-      const r = await sendOrKeep('POST', '/visits', { patientId: child?.id, mode: v.mode, reason: [...signs.map((s) => `DANGER SIGN: ${s}`), reason].join('. '), danger: !!signs.length }, child ? `Request for care for ${child.name}` : 'Request for care');
+      const r = await sendOrKeep('POST', '/visits', { patientId: child?.id, mode: v.mode, reason: [...signs.map((s) => `DANGER SIGN: ${s}`), reason].join('. '), danger: !!signs.length, private: !!v.private }, child ? `Request for care for ${child.name}` : 'Request for care');
       refresh('/visits', '/family');
       if (r.sent) go(`/visit/${r.data.id}`, true); else { say('No network. We will send your request as soon as you have signal.'); go('/', true); }
     } catch (e: any) { if (e.code === 'already_waiting') go(`/visit/${e.visitId}`, true); else throw e; }
@@ -75,19 +75,19 @@ export function CareNow() {
       {signs.length ? <Button kind="danger" big wide onClick={() => setStep('danger')}>Yes. What should I do?</Button> : <Button big wide onClick={() => setStep('form')}>None of these</Button>}</Card>
       : step === 'danger' ? <Emergency onAlso={() => setStep('form')} />
         : <form class="stack" onSubmit={form.submit}>{!!signs.length && <Notice tone="bad">Please keep going to the hospital while you wait for a nurse.</Notice>}
-          <Card><Reason value={reason} onChange={setReason} /></Card><Card><Choices label="How do you want to talk?" name="mode" options={MODES} /></Card><FormError form={form} /><Button type="submit" big wide busy={form.busy}>{child ? `Get in line for ${child.name}` : 'Get in line'}</Button></form>}
+          <Card><Reason value={reason} onChange={setReason} /></Card><Card><Choices label="How do you want to talk?" name="mode" options={MODES} /></Card>{!child && isTeen(me.get()?.age) && <Card><KeepPrivate /></Card>}<FormError form={form} /><Button type="submit" big wide busy={form.busy}>{child ? `Get in line for ${child.name}` : 'Get in line'}</Button></form>}
   </Page>;
 }
 
 /** Used by patients for themselves, and by staff with `patientId`. */
-export function Book({ patientId, name, backTo = '/' }: { patientId?: string; name?: string; backTo?: string }) {
+export function Book({ patientId, name, teen, backTo = '/' }: { patientId?: string; name?: string; /** May be kept from their parents. */ teen?: boolean; backTo?: string }) {
   const [who, setWho] = useState(new URLSearchParams(location.search).get('with') ?? ''), [dayIdx, setDay] = useState(-1), [at, setAt] = useState(0), [reason, setReason] = useState('');
   const people = useData<any[]>('/providers'), slots = useData<{ date: string; slots: number[] }[]>(who ? `/providers/${who}/slots` : null);
   const chosen = people.data?.find((p) => p.id === who);
   const idx = dayIdx >= 0 ? dayIdx : Math.max(0, slots.data?.findIndex((d) => d.slots.length) ?? 0);
   const form = useForm(async (v) => {
     try {
-      const r = await sendOrKeep('POST', '/visits', { patientId, providerId: who, startsAt: at, mode: v.mode, reason }, name ? `Booking for ${name}` : 'Booking');
+      const r = await sendOrKeep('POST', '/visits', { patientId, providerId: who, startsAt: at, mode: v.mode, reason, private: !!v.private }, name ? `Booking for ${name}` : 'Booking');
       refresh('/visits', '/follow-ups', '/family');
       say(r.sent ? 'Visit booked' : 'No network. Your booking is not confirmed yet. We will try when you have signal.'); go(r.sent ? `/visit/${r.data.id}` : backTo, true);
     } catch (e: any) { if (e.code === 'slot_taken') { setAt(0); void slots.reload(); } throw e; }
@@ -98,15 +98,15 @@ export function Book({ patientId, name, backTo = '/' }: { patientId?: string; na
         <Card><div class="row"><Avatar name={chosen?.name ?? ''} /><div class="grow"><b>{chosen?.name}</b><p class="muted">{chosen?.specialty}</p></div><Button kind="plain" onClick={() => { setWho(''); setAt(0); setDay(-1); }}>Change</Button></div></Card>
         <Card title="Choose a day and time"><Data of={slots}>{(days) => <><div class="days">{days.map((d, i) => <button type="button" class="day" key={d.date} disabled={!d.slots.length} aria-pressed={i === idx} onClick={() => { setDay(i); setAt(0); }}><small style={{ color: 'inherit' }}>{weekday(Date.parse(d.date))}</small><b>{Number(d.date.slice(8))}</b></button>)}</div>
           {days[idx].slots.length ? <><p class="muted">{date(days[idx].date)}</p><div class="times">{days[idx].slots.map((s) => <button type="button" class="chip" key={s} aria-pressed={at === s} onClick={() => setAt(s)}>{time(s)}</button>)}</div></> : <Empty icon="calendar">No free times in the next two weeks. Try another person, or see someone now.</Empty>}</>}</Data></Card>
-        {!!at && <><Card><Reason value={reason} onChange={setReason} /></Card><Card><Choices label="How do you want to talk?" name="mode" options={MODES} /></Card></>}
+        {!!at && <><Card><Reason value={reason} onChange={setReason} /></Card><Card><Choices label="How do you want to talk?" name="mode" options={MODES} /></Card>{teen && <Card><KeepPrivate /></Card>}</>}
         <FormError form={form} /><Button type="submit" big wide disabled={!at} busy={form.busy}>{at ? `Book ${dayTime(at)}` : 'Choose a time first'}</Button></form>}
   </Page>;
 }
 
 export function Visits() {
   const child = useChild(), visits = useData<any[]>(`/visits${whose()}`);
-  const row = (v: any) => <li key={v.id}><Link to={`/visit/${v.id}`} class="item"><Icon name={v.mode} /><div><b>{v.startsAt ? dayTime(v.startsAt) : dayTime(v.createdAt)}</b><p>{v.provider?.name ?? 'Next free nurse or doctor'}</p></div><Tag tone={statusTone(v.status)}>{STATUS[v.status as keyof typeof STATUS]}</Tag></Link></li>;
-  return <Page title={child ? `Visits for ${child.name}` : 'My visits'} narrow actions={<Link to="/book" class="btn main"><Icon name="plus" size={20} />Book</Link>}><Data of={visits} blank={<Empty icon="calendar" action={<Link to="/now" class="btn main">See someone now</Link>}>No visits yet.</Empty>}>{(all) => {
+  const row = (v: any) => <li key={v.id}><Link to={`/visit/${v.id}`} class="item"><Icon name={v.mode} /><div><b>{v.startsAt ? dayTime(v.startsAt) : dayTime(v.createdAt)}</b><p>{v.provider?.name ?? 'Next free nurse or doctor'}</p>{v.private && <PrivateTag />}</div><Tag tone={statusTone(v.status)}>{STATUS[v.status as keyof typeof STATUS]}</Tag></Link></li>;
+  return <Page title={child ? `Visits for ${child.name}` : 'My visits'} narrow actions={<Link to="/book" class="btn main"><Icon name="plus" size={20} />Book</Link>}><TeenNote child={child} /><Data of={visits} blank={<Empty icon="calendar" action={<Link to="/now" class="btn main">See someone now</Link>}>No visits yet.</Empty>}>{(all) => {
     const [open, past] = [all.filter(isOpen).sort((a, b) => (a.startsAt ?? 0) - (b.startsAt ?? 0)), all.filter((v) => !isOpen(v))];
     return <>{!!open.length && <Card title="Coming up"><ul class="list">{open.map(row)}</ul></Card>}{!!past.length && <Card title="Before"><ul class="list">{past.map(row)}</ul></Card>}</>;
   }}</Data></Page>;
@@ -114,7 +114,7 @@ export function Visits() {
 
 export function MyRecord() {
   const child = useChild(), r = useData(recordUrl()), log = useData<any[]>(`/me/access-log${whose()}`);
-  return <Page title={child ? `Health record of ${child.name}` : 'My health record'}><Data of={r}>{(d) => <RecordView data={d} extra={<Card title="Who opened this record"><Data of={log} blank={<Empty icon="users">Nobody has opened this record yet.</Empty>}>{(l) => <ul class="list">{l.slice(0, 15).map((x) => <li class="item" key={`${x.at}${x.name}`}><div><b>{x.name}</b><p>{x.role === 'nurse' ? 'Nurse' : x.role === 'doctor' ? 'Doctor' : 'Family'}, {dayTime(x.at)}</p>{x.reason && <p>Reason given: {x.reason}</p>}</div></li>)}</ul>}</Data></Card>} />}</Data></Page>;
+  return <Page title={child ? `Health record of ${child.name}` : 'My health record'}><TeenNote child={child} /><Data of={r}>{(d) => <RecordView data={d} extra={<Card title="Who opened this record"><Data of={log} blank={<Empty icon="users">Nobody has opened this record yet.</Empty>}>{(l) => <ul class="list">{l.slice(0, 15).map((x) => <li class="item" key={`${x.at}${x.name}`}><div><b>{x.name}</b><p>{x.role === 'nurse' ? 'Nurse' : x.role === 'doctor' ? 'Doctor' : 'Family'}, {dayTime(x.at)}</p>{x.reason && <p>Reason given: {x.reason}</p>}</div></li>)}</ul>}</Data></Card>} />}</Data></Page>;
 }
 
 export function RxPage({ id }: { id: string }) {

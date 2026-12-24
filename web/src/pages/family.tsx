@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { RELATIONS } from '../../../shared/constants.ts';
-import { api, type Child, refresh, useData } from '../api.ts';
+import { api, type Child, clinic, isTeen, refresh, useData } from '../api.ts';
 import { dayTime, STATUS } from '../format.ts';
 import { careFor, caringFor, go, say } from '../store.ts';
 import { attempt, Avatar, Button, Card, Data, Dialog, Field, FormError, Icon, Link, Notice, Page, Select, Tag, useForm } from '../ui.tsx';
@@ -9,11 +9,19 @@ import { PatientFields } from './start.tsx';
 const open = (id: string) => { careFor(id); go('/'); };
 
 /** The child on screen, or null when it is the signed-in person. */
-export function useChild(): { id: string; name: string } | null {
+export function useChild(): { id: string; name: string; age?: number } | null {
   const id = caringFor.use(), fam = useData<Child[]>(id ? '/family' : null);
   if (!id) return null;
-  return { id, name: fam.data?.find((c) => c.id === id)?.name ?? 'your child' };
+  const c = fam.data?.find((x) => x.id === id);
+  return { id, name: c?.name ?? 'your child', age: c?.age };
 }
+/** Shown to every parent of a teenager, whether or not anything is private, so the note itself gives nothing away. */
+export function TeenNote({ child }: { child: { name: string; age?: number } | null }) {
+  const from = clinic.use().teenPrivacyFrom;
+  return child && isTeen(child.age) ? <Notice icon="lock">From age {from}, young people can keep some visits private so they feel safe asking for help. You may not see everything here.</Notice> : null;
+}
+export const KeepPrivate = () => <label class="checkline"><input type="checkbox" name="private" /><span>Keep this private from my parents<small>They will not see this visit, its medicines or its reminders. Texts will only say you have a message. If your life or someone else's is in danger, a health worker may need to tell someone who can help.</small></span></label>;
+
 /** Always on screen while caring for a child, so nobody books or writes about the wrong person. */
 export function CaringBar() {
   const id = caringFor.use(), fam = useData<Child[]>(id ? '/family' : null), c = fam.data?.find((x) => x.id === id);
@@ -50,7 +58,7 @@ export function AddChild() {
   return <Page title="Add a child" back="/profile" narrow>
     <Link to="/link-child" class="btn soft wide">This child already has a record</Link>
     <Data of={mine}>{({ patient: p }) => <form class="stack" onSubmit={form.submit}><Card><PatientFields dob={dob} setDob={setDob} short child home={p} /><Select label="You are the child's" name="relation" options={RELATIONS} blank="Choose one" required /></Card>
-      <label class="checkline"><input type="checkbox" name="consent" required /><span>I am this child's parent or guardian, and I agree to care by phone or internet<small>You can manage their care until they turn 18. After that, only they can open their record.</small></span></label>
+      <label class="checkline"><input type="checkbox" name="consent" required /><span>I am this child's parent or guardian, and I agree to care by phone or internet<small>You can manage their care until they turn 18. As teenagers they may keep some visits private. From 18, only they can open their record.</small></span></label>
       <FormError form={form} /><Button type="submit" big wide busy={form.busy}>Add child</Button></form>}</Data></Page>;
 }
 export function LinkChild() {

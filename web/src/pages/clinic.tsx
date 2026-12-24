@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { DIAGNOSES, DISPOSITIONS, RELATIONS, SLOT_MINUTES } from '../../../shared/constants.ts';
-import { api, type ApiError, load, me, refresh, save, useData } from '../api.ts';
+import { api, type ApiError, isTeen, load, me, refresh, save, useData } from '../api.ts';
 import { call, startCall } from '../call.ts';
 import { ago, clock, date, day, dayTime, MODE, STATUS, URGENCY, ymd } from '../format.ts';
 import { go, path, say } from '../store.ts';
-import { Area, attempt, Avatar, Button, Card, Choices, Data, Dialog, Empty, Field, FormError, Icon, Link, Notice, Page, Select, Tabs, Tag, useForm } from '../ui.tsx';
+import { Area, attempt, Avatar, Button, Card, Choices, Data, Dialog, Empty, Field, FormError, Icon, Link, Notice, Page, PrivateTag, Select, Tabs, Tag, useForm } from '../ui.tsx';
 import { NotHere } from '../app.tsx';
 import { AccountCards } from './account.tsx';
 import { Chat } from './chat.tsx';
@@ -23,10 +23,10 @@ function Today() {
   return <Page title="Today">
     <div class="grid2">
       <Card title="Waiting for care" action={queue.data && <Tag tone={queue.data.length ? 'warn' : ''}>{queue.data.length}</Tag>}><Data of={queue} blank={<Empty icon="check">Nobody is waiting.</Empty>}>{(l) => <ul class="list">{l.map((v) => <li key={v.id} class={v.urgency}><div class="item" style={{ alignItems: 'flex-start' }}><div class="stack" style={{ gap: '8px' }}>
-        <div><div class="row" style={{ gap: '8px' }}><b>{v.patient.name}</b>{v.urgency !== 'routine' && <Tag tone={urgencyTone(v.urgency)}>{URGENCY[v.urgency as keyof typeof URGENCY]}</Tag>}</div><p>{who(v.patient)}</p></div>
+        <div><div class="row" style={{ gap: '8px' }}><b>{v.patient.name}</b>{v.private && <PrivateTag />}{v.urgency !== 'routine' && <Tag tone={urgencyTone(v.urgency)}>{URGENCY[v.urgency as keyof typeof URGENCY]}</Tag>}</div><p>{who(v.patient)}</p></div>
         <p class="clip" style={{ color: 'var(--ink)' }}>{v.reason}</p>{v.triage && <p class="triage"><b>{v.triagedBy}</b>{v.triage}</p>}
         <p class="row" style={{ gap: '6px', flexWrap: 'nowrap' }}><Icon name={v.mode} size={18} />{MODE[v.mode as keyof typeof MODE]}, waiting {ago(v.createdAt)}</p></div><Button onClick={() => start(v.id)}>Start</Button></div></li>)}</ul>}</Data></Card>
-      <Card title="My visits"><Data of={mine} blank={<Empty icon="calendar">No booked visits. Patients can only book you if your hours are set. <Link to="/hours">Set my hours</Link></Empty>}>{(l) => <ul class="list">{l.map((v) => <li key={v.id} class={v.urgency}><Link to={`/visit/${v.id}`} class="item"><div><b>{v.patient.name}</b><p>{v.startsAt ? dayTime(v.startsAt) : `Waiting ${ago(v.createdAt)}`}, {MODE[v.mode as keyof typeof MODE].toLowerCase()}</p><p class="clip">{v.reason}</p></div><Tag tone={statusTone(v.status)}>{v.status === 'waiting' ? 'Ready now' : STATUS[v.status as keyof typeof STATUS]}</Tag></Link></li>)}</ul>}</Data></Card>
+      <Card title="My visits"><Data of={mine} blank={<Empty icon="calendar">No booked visits. Patients can only book you if your hours are set. <Link to="/hours">Set my hours</Link></Empty>}>{(l) => <ul class="list">{l.map((v) => <li key={v.id} class={v.urgency}><Link to={`/visit/${v.id}`} class="item"><div><b>{v.patient.name}</b><p>{v.startsAt ? dayTime(v.startsAt) : `Waiting ${ago(v.createdAt)}`}, {MODE[v.mode as keyof typeof MODE].toLowerCase()}</p><p class="clip">{v.reason}</p>{v.private && <PrivateTag />}</div><Tag tone={statusTone(v.status)}>{v.status === 'waiting' ? 'Ready now' : STATUS[v.status as keyof typeof STATUS]}</Tag></Link></li>)}</ul>}</Data></Card>
     </div></Page>;
 }
 
@@ -117,9 +117,12 @@ function Workspace({ id }: { id: string }) {
   const wide = matchMedia('(min-width: 1000px)').matches;
   return <Page title={visit.data?.patient.name ?? 'Visit'} back="/"><Data of={visit}>{(v) => {
     const mine = v.provider?.id === me.get()!.id, active = v.status === 'in_progress' && mine, act = (what: string, msg: string) => attempt(async () => { await api('POST', `/visits/${id}/${what}`); say(msg); refresh('/visits', '/queue'); });
+    const setPrivate = (on: boolean) => attempt(async () => { await api('POST', `/visits/${id}/private`, { private: on }); say(on ? 'Parents can no longer see this visit' : 'Parents can see this visit'); refresh('/visits', '/patients'); });
     const begin = () => attempt(async () => { await api('POST', `/visits/${id}/start`); refresh('/visits', '/queue'); });
     return <>
       <Card><div class="row"><Avatar name={v.patient.name} /><div class="grow"><p><b>{who(v.patient)}</b></p><p class="muted">{v.startsAt ? dayTime(v.startsAt) : `Asked for care ${ago(v.createdAt)} ago`}, wants {MODE[v.mode as keyof typeof MODE].toLowerCase()}</p></div>{v.urgency !== 'routine' && <Tag tone={urgencyTone(v.urgency)}>{URGENCY[v.urgency as keyof typeof URGENCY]}</Tag>}<Tag tone={statusTone(v.status)}>{STATUS[v.status as keyof typeof STATUS]}</Tag></div>
+        {v.private ? <Notice tone="warn" icon="lock"><b>Private visit. Do not tell the parents.</b><span>They cannot see this visit, or anything you write or prescribe in it. Before you call, ask if it is safe to talk.{!v.hasLogin && ' This patient has no sign-in of their own, so tell them your advice and the pharmacy code by voice. An admin can give them a password.'}</span>{v.canShare && <span><Button kind="soft" onClick={() => setPrivate(false)}>Undo: not private</Button></span>}</Notice>
+          : v.mayBePrivate && active && <div class="row"><Button kind="soft" icon="lock" onClick={() => confirm(`Hide this visit from ${v.patient.name}'s parents? This covers notes, medicines, measurements and history from this visit.`) && setPrivate(true)}>Make private</Button><small class="grow">Under 18: parents can see this visit.</small></div>}
         {v.carers?.map((c: any) => <p key={c.id} class="row" style={{ gap: '6px' }}><Icon name="users" size={18} /><span>{RELATIONS[c.relation as keyof typeof RELATIONS]}: <b>{c.name}</b>{c.phone && <>, <a href={`tel:${c.phone}`}>{c.phone}</a></>}</span></p>)}
         <p class="pre">{v.reason}</p>{v.triage && <p class="triage"><b>Handed over by {v.triagedBy}: </b>{v.triage}</p>}
         {active ? <div class="row"><Button icon="audio" disabled={!!inCall} onClick={() => void startCall(id, v.patient.name, false)}>Voice call</Button><Button icon="video" kind="soft" disabled={!!inCall} onClick={() => void startCall(id, v.patient.name, true)}>Video</Button><Button kind="soft" icon="right" onClick={() => setDlg('hand')}>Hand over</Button><Button kind="soft" icon="clock" onClick={() => setDlg('follow')}>Follow-up</Button><Button kind="plain" onClick={() => confirm('Mark this patient as not reached?') && act('no-show', 'Marked as missed').then(() => go('/', true))}>Cannot reach patient</Button></div>
@@ -175,13 +178,13 @@ function PatientPage({ id }: { id: string }) {
 }
 function PastVisit({ id }: { id: string }) {
   const s = useData(`/visits/${id}`);
-  return <Page title={s.data ? `Visit, ${day(s.data.endedAt ?? s.data.createdAt)}` : 'Visit'} back={s.data ? `/patient/${s.data.patient.id}` : '/patients'} narrow>{s.error?.status === 404 ? <Empty icon="record">Another clinician handled this visit. The summary is in the patient's record.</Empty> : <Data of={s}>{(v) => <><Card><p class="pre">{v.reason}</p></Card><FinishedNotes v={v} /><Chat visit={v} other={v.patient.name} /></>}</Data>}</Page>;
+  return <Page title={s.data ? `Visit, ${day(s.data.endedAt ?? s.data.createdAt)}` : 'Visit'} back={s.data ? `/patient/${s.data.patient.id}` : '/patients'} narrow>{s.error?.status === 404 ? <Empty icon="record">Another clinician handled this visit. The summary is in the patient's record.</Empty> : <Data of={s}>{(v) => <><Card>{v.private && <Notice tone="warn" icon="lock"><b>Private visit. Do not tell the parents.</b></Notice>}<p class="pre">{v.reason}</p></Card><FinishedNotes v={v} /><Chat visit={v} other={v.patient.name} /></>}</Data>}</Page>;
 }
 
 // --- Follow-ups and hours
 function FollowUps() {
   const f = useData<any[]>('/follow-ups'), close = (id: string, status: string) => attempt(async () => { await api('POST', `/follow-ups/${id}/close`, { status }); refresh('/follow-ups'); });
-  return <Page title="Follow-ups" narrow><Card><Data of={f} blank={<Empty icon="check">No open follow-ups. Set one during a visit.</Empty>}>{(l) => <ul class="list">{l.map((x) => { const late = x.dueDate < ymd(); return <li class="item" key={x.id} style={{ flexWrap: 'wrap' }}><div style={{ flexBasis: '55%' }}><b><Link to={`/patient/${x.patient.id}`}>{x.patient.name}</Link></b><p>{x.reason}</p><Tag tone={late ? 'bad' : 'info'}>{late ? 'Late, was due' : 'Due'} {date(x.dueDate)}</Tag></div><Button kind="soft" icon="check" onClick={() => close(x.id, 'done')}>Done</Button><Button kind="plain" onClick={() => confirm('Remove this follow-up?') && close(x.id, 'cancelled')}>Remove</Button></li>; })}</ul>}</Data></Card></Page>;
+  return <Page title="Follow-ups" narrow><Card><Data of={f} blank={<Empty icon="check">No open follow-ups. Set one during a visit.</Empty>}>{(l) => <ul class="list">{l.map((x) => { const late = x.dueDate < ymd(); return <li class="item" key={x.id} style={{ flexWrap: 'wrap' }}><div style={{ flexBasis: '55%' }}><b><Link to={`/patient/${x.patient.id}`}>{x.patient.name}</Link></b><p>{x.reason}</p><Tag tone={late ? 'bad' : 'info'}>{late ? 'Late, was due' : 'Due'} {date(x.dueDate)}</Tag> {x.private && <PrivateTag />}</div><Button kind="soft" icon="check" onClick={() => close(x.id, 'done')}>Done</Button><Button kind="plain" onClick={() => confirm('Remove this follow-up?') && close(x.id, 'cancelled')}>Remove</Button></li>; })}</ul>}</Data></Card></Page>;
 }
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const TIMES = Object.fromEntries(Array.from({ length: 1440 / SLOT_MINUTES + 1 }, (_, i) => [String(i * SLOT_MINUTES), i * SLOT_MINUTES === 1440 ? 'Midnight' : clock(i * SLOT_MINUTES)]));
@@ -196,6 +199,8 @@ function Hours() {
 }
 function Profile() { const u = me.use()!; return <Page title="My profile" narrow><Card><div class="row"><Avatar name={u.name} /><div class="grow"><b>{u.name}</b><p class="muted">{u.title || (u.role === 'nurse' ? 'Nurse' : 'Doctor')}, {u.phone}</p></div>{u.canPrescribe && <Tag tone="good">Can prescribe</Tag>}</div></Card><AccountCards /></Page>; }
 
+function BookFor({ id }: { id: string }) { const r = useData(`/patients/${id}/record`); return <Book patientId={id} name={r.data?.patient.name} teen={isTeen(r.data?.patient.age)} backTo={`/patient/${id}`} />; }
+
 export function Clinic({ p }: { p: string }) {
   const [, a, id] = p.split('/'); path.use();
   switch (a) {
@@ -204,7 +209,7 @@ export function Clinic({ p }: { p: string }) {
     case 'patients': return <Page title="Patients" narrow actions={<Link to="/register-patient" class="btn main"><Icon name="plus" size={20} />Register</Link>}><PatientList to={(x) => `/patient/${x.id}`} /></Page>;
     case 'register-patient': return <RegisterPatient backTo="/patients" onDone={(x) => go(`/patient/${x}`, true)} />;
     case 'patient': return <PatientPage id={id} key={id} />;
-    case 'book-for': return <Book patientId={id} backTo={`/patient/${id}`} key={id} />;
+    case 'book-for': return <BookFor id={id} key={id} />;
     case 'past': return <PastVisit id={id} key={id} />;
     case 'follow-ups': return <FollowUps />;
     case 'hours': return <Hours />;

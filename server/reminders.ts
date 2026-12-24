@@ -1,7 +1,7 @@
 import { TIME_ZONE } from '../shared/constants.ts';
 import { all, run } from './db.ts';
 import { today } from './http.ts';
-import { notify, sendDueSms } from './notify.ts';
+import { notify, notifyPatient, sendDueSms } from './notify.ts';
 
 const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export const when = (at: number) =>
@@ -15,7 +15,7 @@ export function runReminders(now = Date.now()) {
     // Someone who booked an hour ago for this afternoon does not need the "tomorrow" message.
     if (!soon && a.starts_at - a.created_at < DAY) continue;
     const key = `visit:${a.id}:${a.starts_at}:${soon ? '1h' : '24h'}`;
-    notify(a.patient_id, {
+    notifyPatient(a, {
       title: soon ? 'Your visit is soon' : 'Visit reminder', link: `/visit/${a.id}`, dedupe: key, sms: true,
       body: `Your visit with ${a.provider} is ${when(a.starts_at)}. Charge your phone and find a place with good network.`,
     });
@@ -24,9 +24,9 @@ export function runReminders(now = Date.now()) {
 
   const t = today(now), early = today(now + 2 * DAY);
   if (new Date(now).getUTCHours() >= 8) { // no text messages in the middle of the night
-    for (const f of all(`SELECT f.*, u.name AS provider FROM follow_ups f JOIN users u ON u.id = f.provider_id WHERE f.status = 'open' AND f.due_date <= ? AND f.due_date >= ?`, early, today(now - 7 * DAY))) {
+    for (const f of all(`SELECT f.*, a.private, u.name AS provider FROM follow_ups f JOIN users u ON u.id = f.provider_id JOIN appointments a ON a.id = f.appointment_id WHERE f.status = 'open' AND f.due_date <= ? AND f.due_date >= ?`, early, today(now - 7 * DAY))) {
       const due = f.due_date <= t;
-      notify(f.patient_id, {
+      notifyPatient(f, {
         title: due ? 'Your follow-up is due' : 'Follow-up coming up', link: '/book', dedupe: `follow:${f.id}:${due ? 'due' : 'early'}`, sms: true,
         body: due ? `${f.provider} asked to check on you again. Please book a follow-up visit.` : `${f.provider} wants to see you again in the next 2 days. Please book a visit.`,
       });

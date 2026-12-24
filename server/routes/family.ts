@@ -6,7 +6,7 @@ import { all, insert, one, run, tx } from '../db.ts';
 import { guardiansOf, isGuardian } from '../family.ts';
 import { ageOn, audit, conflict, HttpError, notFound, parse, text } from '../http.ts';
 import { notify } from '../notify.ts';
-import { sendOnly } from '../realtime.ts';
+import { sendTo } from '../realtime.ts';
 import { checkDob, createPatient, noteWrongLogin, patientFields } from './auth.ts';
 
 type P = { Params: { id: string } };
@@ -28,11 +28,13 @@ export function link(guardianId: string, childId: string, rel: string, by: strin
   insert('family_links', { guardian_id: guardianId, child_id: childId, relation: rel, created_at: Date.now(), created_by: by });
   // The people already caring for this child must know that someone else can now see the record.
   for (const g of others) notify(g.id, { title: 'New carer added', body: `${who} can now manage ${child}'s care. If this is wrong, contact the clinic now.`, link: '/profile', sms: true });
+  // Privacy means little if the parent knows the password they just linked with.
+  notify(childId, { title: 'New carer added', body: `${who} can now help manage your care. If they know your password, change it in your profile.`, link: '/profile' });
 }
 export function unlink(guardianId: string, childId: string) {
   if (!run('UPDATE family_links SET ended_at = ? WHERE guardian_id = ? AND child_id = ? AND ended_at IS NULL', Date.now(), guardianId, childId).changes) throw notFound('That child');
   run('DELETE FROM family_codes WHERE child_id = ?', childId);
-  sendOnly(guardianId, { t: 'family' });
+  sendTo(guardianId, { t: 'family' });
 }
 
 export default async function (api: FastifyInstance) {
@@ -45,7 +47,7 @@ export default async function (api: FastifyInstance) {
       const age = ageOn(c.dob);
       // From 18 the record is theirs alone. The parent sees only the name and how to help them sign in.
       if (!isGuardian(req.user.id, c.child_id)) return { id: c.child_id, name: c.name, code: c.code, age, grown: true };
-      const v = one(`SELECT id, status, starts_at FROM appointments WHERE patient_id = ? AND (status IN ('waiting','in_progress') OR (status = 'booked' AND starts_at > ?))
+      const v = one(`SELECT id, status, starts_at FROM appointments WHERE patient_id = ? AND private = 0 AND (status IN ('waiting','in_progress') OR (status = 'booked' AND starts_at > ?))
         ORDER BY CASE status WHEN 'in_progress' THEN 0 WHEN 'waiting' THEN 1 ELSE 2 END, starts_at LIMIT 1`, c.child_id, Date.now() - 3 * 3_600_000);
       return {
         id: c.child_id, name: c.name, code: c.code, age, sex: c.sex, relation: c.relation, grown: false,

@@ -135,7 +135,7 @@ export default async function (api: FastifyInstance) {
       WHERE l.id < ? AND l.action LIKE ? ORDER BY l.id DESC LIMIT 50`, Number(req.query.before) || Number.MAX_SAFE_INTEGER, `${(req.query.action ?? '').replace(/[%_]/g, '')}%`));
 
   api.put('/admin/settings', admin, async (req) => {
-    const b = parse(z.object({ clinicName: text(60, 2), helpPhone: optText(30), emergency: z.array(z.object({ label: text(40), number: z.string().trim().regex(/^[+\d][\d ]{1,18}$/, 'Emergency numbers can only have digits') })).max(5) }), req.body);
+    const b = parse(z.object({ clinicName: text(60, 2), helpPhone: optText(30), teenPrivacyFrom: z.number().int().refine((n) => n === 0 || (n >= 10 && n <= 17), 'Choose an age from 10 to 17').default(getSettings().teenPrivacyFrom), emergency: z.array(z.object({ label: text(40), number: z.string().trim().regex(/^[+\d][\d ]{1,18}$/, 'Emergency numbers can only have digits') })).max(5) }), req.body);
     saveSettings(b);
     audit(req, 'settings.update');
     return { ok: true, ...getSettings() };

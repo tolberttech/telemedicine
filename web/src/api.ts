@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { careFor, sharedPhone, store } from './store.ts';
 
-export interface Me { id: string; role: 'patient' | 'doctor' | 'nurse' | 'admin'; name: string; phone: string | null; code?: string; title?: string; canPrescribe?: boolean; mustChange: boolean; twoFactor: boolean; mustSet2fa: boolean }
+export interface Me { id: string; role: 'patient' | 'doctor' | 'nurse' | 'admin'; name: string; phone: string | null; code?: string; age?: number; title?: string; canPrescribe?: boolean; mustChange: boolean; twoFactor: boolean; mustSet2fa: boolean }
 export const me = store<Me | null>(null);
 /** False when the last request could not reach the server, whatever the phone's own signal bars say. */
 export const online = store(navigator.onLine);
@@ -90,7 +90,12 @@ export function useData<T = any>(url: string | null) {
       if (current.current === url) set({ url, data, at: Date.now() });
       if (uid && uid === me.get()?.id) void save('cache', `${uid}:${url}`, { data, at: Date.now() });
     } catch (e) {
-      if (current.current === url) set((p) => ({ ...(p.url === url ? p : { url }), error: e as ApiError }));
+      const err = e as ApiError;
+      if (err.status === 404 || err.status === 403) {
+        // No longer ours to see: forget the copy on this phone too.
+        if (uid) { void drop('cache', `${uid}:${url}`); void drop('cache', `${uid}:${url}/messages`); }
+        if (current.current === url) set({ url, error: err });
+      } else if (current.current === url) set((p) => ({ ...(p.url === url ? p : { url }), error: e as ApiError }));
     }
   }, [url]);
   useEffect(() => {
@@ -201,7 +206,9 @@ export async function signOut() {
   me.set(null);
 }
 
-export interface Config { clinicName: string; helpPhone: string; emergency: { label: string; number: string }[]; smsReset: boolean }
+export interface Config { clinicName: string; helpPhone: string; teenPrivacyFrom: number; emergency: { label: string; number: string }[]; smsReset: boolean }
 const savedConfig = () => { try { return JSON.parse(localStorage.getItem('config')!) as Config; } catch { return null; } };
-export const clinic = store<Config>(savedConfig() ?? { clinicName: 'KolaCare', helpPhone: '', emergency: [{ label: 'Police', number: '911' }, { label: 'Public health line', number: '4455' }], smsReset: false });
+export const clinic = store<Config>(savedConfig() ?? { clinicName: 'KolaCare', helpPhone: '', teenPrivacyFrom: 0, emergency: [{ label: 'Police', number: '911' }, { label: 'Public health line', number: '4455' }], smsReset: false });
+/** Old enough to keep things from parents, by this clinic's rule. */
+export const isTeen = (age?: number) => { const from = clinic.get().teenPrivacyFrom; return !!from && age !== undefined && age >= from && age < 18; };
 export const loadConfig = () => api<Config>('GET', '/config').then((c) => { clinic.set(c); localStorage.setItem('config', JSON.stringify(c)); }, () => {});

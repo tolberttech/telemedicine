@@ -1,4 +1,5 @@
-import { all, one } from './db.ts';
+import { all, getSettings, one } from './db.ts';
+import { ageOn } from './http.ts';
 
 /**
  * Parents and carers act for a child as themselves: messages, records and the activity log carry the parent's name.
@@ -10,5 +11,15 @@ const CURRENT = `family_links f JOIN patients c ON c.user_id = f.child_id JOIN u
 export const isGuardian = (guardianId: string, childId: string) => !!one(`SELECT 1 FROM ${CURRENT} AND f.guardian_id = ? AND f.child_id = ?`, guardianId, childId);
 export const guardiansOf = (childId: string) =>
   all<{ id: string; name: string; phone: string | null; relation: string }>(`SELECT g.id, g.name, g.phone, f.relation FROM ${CURRENT} AND f.child_id = ? ORDER BY f.created_at`, childId);
-/** Everyone who should hear about something addressed to this person: them, and any carers. */
-export const circle = (userId: string) => [userId, ...guardiansOf(userId).map((g) => g.id)];
+/** Something about a patient that may be private from their parents. Read it from the appointment, never guess it. */
+export interface About { patient_id: string; private: number }
+/** Everyone on the patient's side who may know about this: the patient and, unless it is private, their carers. */
+export const circle = (a: About) => [a.patient_id, ...(a.private ? [] : guardiansOf(a.patient_id).map((g) => g.id))];
+
+/** Old enough to keep a visit from their parents, and still a child in this system. */
+export function mayKeepPrivate(patientId: string) {
+  const from = getSettings().teenPrivacyFrom, dob = one('SELECT dob FROM patients WHERE user_id = ?', patientId)?.dob;
+  if (!from || !dob) return false;
+  const age = ageOn(dob);
+  return age >= from && age < 18;
+}

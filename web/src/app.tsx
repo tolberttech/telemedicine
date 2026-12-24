@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { api, clinic, discard, me, online, outbox, refresh, useData } from './api.ts';
+import { api, clinic, discard, isTeen, me, online, outbox, refresh, useData } from './api.ts';
 import { CallView } from './callview.tsx';
 import { ago } from './format.ts';
 import { startLive, stopLive } from './live.ts';
@@ -47,7 +47,7 @@ function PatientApp({ p }: { p: string }) {
     case 'add-child': return <AddChild />;
     case 'link-child': return <LinkChild />;
     case 'now': return <CareNow />;
-    case 'book': return <Book patientId={child?.id} name={child?.name} />;
+    case 'book': return <Book patientId={child?.id} name={child?.name} teen={!child && isTeen(me.get()?.age)} />;
     case 'visits': return <Visits />;
     case 'visit': return <PatientVisit id={id} key={id} />;
     case 'record': return <MyRecord />;

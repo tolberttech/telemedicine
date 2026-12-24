@@ -137,6 +137,13 @@ CREATE TABLE family_links (
 CREATE UNIQUE INDEX family_current ON family_links(guardian_id, child_id) WHERE ended_at IS NULL;
 CREATE INDEX family_child ON family_links(child_id);
 CREATE TABLE family_codes (child_id TEXT PRIMARY KEY REFERENCES patients(user_id), code_hash TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+`, `
+ALTER TABLE appointments ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE appointments ADD COLUMN private_by TEXT REFERENCES users(id);
+-- Entries written during a visit share its privacy, so making the visit private (or not) covers them too.
+ALTER TABLE history ADD COLUMN visit_id TEXT REFERENCES appointments(id);
+ALTER TABLE history ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE vitals ADD COLUMN visit_id TEXT REFERENCES appointments(id);
 `];
 
 const version = db.pragma('user_version', { simple: true }) as number;
@@ -162,6 +169,8 @@ export const tx = <T>(fn: () => T): T => db.transaction(fn).immediate();
 const DEFAULTS = {
   clinicName: 'KolaCare',
   helpPhone: '',
+  /** From this age a child may keep visits private from parents. 0 turns it off for new visits; ones already private stay so. */
+  teenPrivacyFrom: 13,
   // 911 is the police line and may go unanswered; 4455 is the public health line. Admins should confirm local ambulance numbers.
   emergency: [{ label: 'Police', number: '911' }, { label: 'Public health line', number: '4455' }] as { label: string; number: string }[],
 };
