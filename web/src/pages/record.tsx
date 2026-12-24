@@ -1,35 +1,44 @@
 import { type ComponentChildren, Fragment } from 'preact';
 import { useState } from 'preact/hooks';
-import { DISPOSITIONS, HISTORY_KINDS, RELATIONS, TRAVEL_TIMES } from '../../../shared/constants.ts';
-import { api, isTeen, me, refresh, sendOrKeep } from '../api.ts';
+import { DISPOSITIONS, HISTORY_KINDS, RELATIONS, TRAVEL_TIMES, VITAL_LIMITS } from '../../../shared/constants.ts';
+import { api, ApiError, isTeen, me, refresh, sendOrKeep } from '../api.ts';
 import { date, dayTime } from '../format.ts';
 import { say } from '../store.ts';
 import { attempt, Button, Card, Dialog, Empty, Field, FormError, Icon, Link, PrivateTag, Select, Tag, useForm } from '../ui.tsx';
 import { RxStatus } from './start.tsx';
 
-export async function kept(r: { sent: boolean }, done: string) { say(r.sent ? done : 'No network. Saved on your phone, and we will send it when you have signal.'); refresh('/patients'); }
+export async function kept(r: { sent: boolean }, done: string) { say(r.sent ? done : 'No network. Saved on your phone, and we will send it when you have signal.'); refresh('/patients', '/outreach'); }
 
 const VITALS: { key: string; label: string; unit: string; step?: string }[] = [
   { key: 'temp', label: 'Temperature', unit: '°C', step: '0.1' }, { key: 'pulse', label: 'Pulse', unit: 'per min' }, { key: 'breathing', label: 'Breaths', unit: 'per min' },
   { key: 'oxygen', label: 'Oxygen', unit: '%' }, { key: 'weight', label: 'Weight', unit: 'kg', step: '0.1' }, { key: 'glucose', label: 'Blood sugar', unit: 'mg/dL' },
 ];
-function VitalsForm({ id, onDone }: { id: string; onDone: () => void }) {
+/** The measuring boxes, with believable limits checked on the phone so nothing is refused hours later. */
+export const VitalFields = () => { const lim = (k: string) => { const [min, max] = VITAL_LIMITS[k as keyof typeof VITAL_LIMITS]; return { min, max }; };
+  return <div class="fields" style={{ gridTemplateColumns: '1fr 1fr' }}><Field label="Blood pressure, top" name="systolic" type="number" inputmode="numeric" placeholder="120" {...lim('systolic')} /><Field label="Bottom number" name="diastolic" type="number" inputmode="numeric" placeholder="80" {...lim('diastolic')} />
+    {VITALS.map((x) => <Field key={x.key} label={`${x.label} (${x.unit})`} name={x.key} type="number" step={x.step ?? '1'} inputmode="decimal" {...lim(x.key)} />)}</div>; };
+/** Takes the measurements out of a form's answers. */
+export function readVitals(v: Record<string, string>) {
+  const out: Record<string, number> = {};
+  for (const k of Object.keys(VITAL_LIMITS)) if (v[k] !== undefined && v[k] !== '') out[k] = Number(v[k]);
+  if ((out.systolic === undefined) !== (out.diastolic === undefined)) throw new ApiError(400, { error: 'invalid', message: 'Blood pressure needs both numbers.', field: out.systolic === undefined ? 'systolic' : 'diastolic' });
+  return out;
+}
+export function VitalsForm({ id, onDone }: { id: string; onDone: () => void }) {
   const form = useForm(async (v) => {
-    const body: Record<string, number> = { takenAt: Date.now() };
-    for (const [k, x] of Object.entries(v)) if (x !== '') body[k] = Number(x);
+    const body = { ...readVitals(v), takenAt: Date.now() };
     await kept(await sendOrKeep('POST', `/patients/${id}/vitals`, body, 'Measurements'), 'Measurements saved');
     onDone();
   });
   return <form class="stack" onSubmit={form.submit}><p class="muted">Fill in only what you measured.</p>
-    <div class="fields" style={{ gridTemplateColumns: '1fr 1fr' }}><Field label="Blood pressure, top" name="systolic" type="number" inputmode="numeric" placeholder="120" /><Field label="Bottom number" name="diastolic" type="number" inputmode="numeric" placeholder="80" />
-      {VITALS.map((x) => <Field key={x.key} label={`${x.label} (${x.unit})`} name={x.key} type="number" step={x.step ?? '1'} inputmode="decimal" />)}</div>
+    <VitalFields />
     <FormError form={form} /><Button type="submit" wide busy={form.busy}>Save</Button></form>;
 }
 function HistoryForm({ id, teen, onDone }: { id: string; teen: boolean; onDone: () => void }) {
   const form = useForm(async (v) => { await kept(await sendOrKeep('POST', `/patients/${id}/history`, { ...v, private: !!v.private }, 'Medical history'), 'Added to the record'); onDone(); });
   return <form class="stack" onSubmit={form.submit}><Select label="What is it?" name="kind" options={HISTORY_KINDS} blank="Choose one" required /><Field label="Tell us about it" name="text" required maxLength={300} placeholder="Example: Penicillin gives me a rash" />{teen && <label class="checkline"><input type="checkbox" name="private" /><span>Keep this private from parents</span></label>}<FormError form={form} /><Button type="submit" wide busy={form.busy}>Add</Button></form>;
 }
-const vitalsLine = (v: any) => [v.systolic && `BP ${v.systolic}/${v.diastolic}`, ...VITALS.map((x) => v[x.key] !== undefined && `${x.label} ${v[x.key]} ${x.unit}`)].filter(Boolean).join(', ');
+export const vitalsLine = (v: any) => [v.systolic && `BP ${v.systolic}/${v.diastolic}`, ...VITALS.map((x) => v[x.key] !== undefined && `${x.label} ${v[x.key]} ${x.unit}`)].filter(Boolean).join(', ');
 
 export const Allergies = ({ history }: { history: any[] }) => {
   const a = history.filter((h) => h.kind === 'allergy');
@@ -61,6 +70,7 @@ export function RecordView({ data: r, extra }: { data: any; extra?: ComponentChi
         <dt>Patient code</dt><dd class="num">{p.code}</dd><dt>Born</dt><dd>{date(p.dob)} ({p.age} years)</dd><dt>Sex</dt><dd>{p.sex === 'female' ? 'Female' : 'Male'}</dd>
         {p.phone && <><dt>Phone</dt><dd><a href={`tel:${p.phone}`}>{p.phone}</a></dd></>}<dt>Home</dt><dd>{[p.community, p.county].filter(Boolean).join(', ')}</dd><dt>Nearest clinic</dt><dd>{TRAVEL_TIMES[p.travelTime as keyof typeof TRAVEL_TIMES]}</dd>
         {r.carers?.map((c: any) => <Fragment key={c.id}><dt>{RELATIONS[c.relation as keyof typeof RELATIONS]}</dt><dd>{c.name}{!own && c.phone && <>, <a href={`tel:${c.phone}`}>{c.phone}</a></>}</dd></Fragment>)}
+        {r.workers?.map((w: any) => <Fragment key={w.id}><dt>Health worker</dt><dd>{w.name}, <a href={`tel:${w.phone}`}>{w.phone}</a>{own && <> <Button kind="plain" onClick={() => confirm(`Stop ${w.name} from helping with this care? They will no longer see anything about it.`) && attempt(async () => { await api('DELETE', `/patients/${p.id}/workers/${w.id}`); refresh('/patients'); say('Stopped'); })}>Stop</Button></>}</dd></Fragment>)}
         {!r.carers?.length && p.guardian && <><dt>Guardian</dt><dd>{p.guardian}</dd></>}<dt>Emergency contact</dt><dd>{p.emergencyName || p.emergencyPhone ? `${p.emergencyName} ${p.emergencyPhone}` : 'Not given'}</dd><dt>Blood group</dt><dd>{p.bloodGroup || 'Not known'}</dd></dl></Card>
       {extra}
     </div>

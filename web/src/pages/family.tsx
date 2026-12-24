@@ -20,7 +20,7 @@ export function TeenNote({ child }: { child: { name: string; age?: number } | nu
   const from = clinic.use().teenPrivacyFrom;
   return child && isTeen(child.age) ? <Notice icon="lock">From age {from}, young people can keep some visits private so they feel safe asking for help. You may not see everything here.</Notice> : null;
 }
-export const KeepPrivate = () => <label class="checkline"><input type="checkbox" name="private" /><span>Keep this private from my parents<small>They will not see this visit, its medicines or its reminders. Texts will only say you have a message. If your life or someone else's is in danger, a health worker may need to tell someone who can help.</small></span></label>;
+export const KeepPrivate = ({ name }: { name?: string }) => <label class="checkline"><input type="checkbox" name="private" /><span>{name ? `${name} wants this kept private from their parents` : 'Keep this private from my parents'}<small>{name ? 'Parents' : 'They'} will not see this visit, its medicines or its reminders. Texts will only say you have a message. If a life is in danger, a health worker may need to tell someone who can help.</small></span></label>;
 
 /** Always on screen while caring for a child, so nobody books or writes about the wrong person. */
 export function CaringBar() {

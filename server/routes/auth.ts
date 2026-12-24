@@ -9,7 +9,7 @@ import { ageOn, audit, conflict, HttpError, isoDate, optText, parse, text, today
 import { queueSms } from '../notify.ts';
 import { COOKIE, endSession, endSessions, startSession } from '../sessions.ts';
 
-const all4 = ['patient', 'doctor', 'nurse', 'admin'] as const;
+const anyRole = ['patient', 'worker', 'doctor', 'nurse', 'admin'] as const;
 const perIp = (max: number) => ({ rateLimit: { max, timeWindow: '1 minute', keyGenerator: (r: any) => r.ip } });
 
 export const phoneField = z.string().transform((v, ctx) => {
@@ -107,15 +107,15 @@ export default async function (api: FastifyInstance) {
     return whoami(u);
   });
 
-  api.get('/auth/me', { config: { roles: [...all4], beforeSetup: true } }, async (req) => whoami(req.user));
+  api.get('/auth/me', { config: { roles: [...anyRole], beforeSetup: true } }, async (req) => whoami(req.user));
 
-  api.post('/auth/logout', { config: { roles: [...all4], beforeSetup: true } }, async (req, reply) => {
+  api.post('/auth/logout', { config: { roles: [...anyRole], beforeSetup: true } }, async (req, reply) => {
     endSession(req.user);
     reply.clearCookie(COOKIE, { path: '/' });
     return { ok: true };
   });
 
-  api.post('/auth/password', { config: { roles: [...all4], beforeSetup: true, ...perIp(10) } }, async (req) => {
+  api.post('/auth/password', { config: { roles: [...anyRole], beforeSetup: true, ...perIp(10) } }, async (req) => {
     const b = parse(z.object({ current: z.string().max(200), next: z.string().max(200) }), req.body);
     const u = one('SELECT * FROM users WHERE id = ?', req.user.id);
     if (!(await verifyPassword(b.current, u.password_hash))) throw new HttpError(400, 'wrong_password', 'Your current password is not right.');
@@ -159,7 +159,7 @@ export default async function (api: FastifyInstance) {
   });
 
   // --- Authenticator app
-  const staff = ['doctor', 'nurse', 'admin'] as const;
+  const staff = ['worker', 'doctor', 'nurse', 'admin'] as const;
   api.post('/auth/2fa/setup', { config: { roles: [...staff], beforeSetup: true } }, async (req) => {
     if (req.user.totp_on) throw conflict('already_on', 'Your authenticator app is already set up.');
     const secret = newTotpSecret();

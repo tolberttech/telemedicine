@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { api, load, me, outbox, refresh, save, sendOrKeep } from '../api.ts';
+import { api, load, me, outbox, patientSide, refresh, save, sendOrKeep } from '../api.ts';
 import { time } from '../format.ts';
 import { live, onLive } from '../live.ts';
 import { say } from '../store.ts';
@@ -69,7 +69,7 @@ export function Chat({ visit, other }: { visit: any; other: string }) {
   });
   const sendFile = (b: Blob, label: string) => attempt(async () => { const r = await sendOrKeep<Msg>('POST', `/visits/${visit.id}/files`, b, label); if (r.sent) add([r.data]); });
   const rec = useRecorder((b) => void sendFile(b, 'Voice note'));
-  const closed = !['booked', 'waiting', 'in_progress'].includes(visit.status), canWrite = !closed && (me.get()?.role === 'patient' || visit.provider?.id === uid);
+  const closed = !['booked', 'waiting', 'in_progress'].includes(visit.status), canWrite = !closed && (patientSide() || visit.provider?.id === uid);
 
   if (closed && !msgs.length) return null;
   return <section class={`chat ${closed ? 'closed' : ''}`} aria-label="Messages">

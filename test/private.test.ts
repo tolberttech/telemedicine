@@ -131,7 +131,7 @@ test('the age limit is the clinic\'s choice, and old promises are kept when it c
 
 test('calls and live updates for a private visit reach only the patient', async () => {
   const { teen, mum } = await family();
-  assert.deepEqual(circle({ patient_id: teen.id, private: 0 }), [teen.id, mum.id]);
-  assert.deepEqual(circle({ patient_id: teen.id, private: 1 }), [teen.id]);
+  assert.deepEqual(circle({ patient_id: teen.id, private: 0, helper_id: null }), [teen.id, mum.id]);
+  assert.deepEqual(circle({ patient_id: teen.id, private: 1, helper_id: null }), [teen.id]);
 });
 test.after(() => app.close());

@@ -1,11 +1,11 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { randomInt } from 'node:crypto';
 import { z } from 'zod';
-import { HISTORY_KINDS } from '../../shared/constants.ts';
+import { HISTORY_KINDS, VITAL_LIMITS } from '../../shared/constants.ts';
 import { hiddenFrom, personFor, requireRecord } from '../access.ts';
 import { hashPassword, newId, open, seal } from '../crypto.ts';
 import { all, insert, one, run } from '../db.ts';
-import { guardiansOf, mayKeepPrivate } from '../family.ts';
+import { guardiansOf, mayKeepPrivate, workersOf } from '../family.ts';
 import { ageOn, audit, auditView, forbidden, HttpError, notFound, parse, text, type User } from '../http.ts';
 import { notifyPatient } from '../notify.ts';
 import { checkDob, createPatient, patientFields, phoneField } from './auth.ts';
@@ -16,14 +16,26 @@ type P = { Params: { id: string } };
 const kinds = z.enum(Object.keys(HISTORY_KINDS) as [keyof typeof HISTORY_KINDS]);
 const OPEN_ENTRY = 'h.private = 0 AND coalesce(a.private, 0) = 0';
 /** The visit a clinician's entry belongs to. Entries can arrive late from a phone without network, so look back two days, private visits first. */
-const visitFor = (u: User, patientId: string): string | null => (u.role === 'patient' ? null : one(`SELECT id FROM appointments WHERE patient_id = ? AND (provider_id = ? OR triaged_by = ?)
-  AND (status IN ('waiting','in_progress') OR ended_at > ?) ORDER BY private DESC, created_at DESC LIMIT 1`, patientId, u.id, u.id, Date.now() - 2 * 86_400_000)?.id ?? null);
-const num = (min: number, max: number, label: string) => z.number(`${label}: enter a number`).min(min, `${label} looks too low`).max(max, `${label} looks too high`).optional();
+const visitFor = (u: User, patientId: string): string | null => (u.role === 'patient' ? null : one(`SELECT id FROM appointments WHERE patient_id = ? AND (provider_id = ? OR triaged_by = ? OR helper_id = ?)
+  AND (status IN ('waiting','in_progress') OR ended_at > ?) ORDER BY private DESC, created_at DESC LIMIT 1`, patientId, u.id, u.id, u.id, Date.now() - 2 * 86_400_000)?.id ?? null);
+const num = ([min, max, label]: readonly [number, number, string]) => z.number(`${label}: enter a number`).min(min, `${label} looks too low`).max(max, `${label} looks too high`).optional();
+const V = VITAL_LIMITS;
 export const vitalsSchema = z.object({
-  temp: num(30, 45, 'Temperature'), systolic: num(50, 280, 'Upper blood pressure'), diastolic: num(20, 180, 'Lower blood pressure'),
-  pulse: num(20, 260, 'Pulse'), breathing: num(4, 100, 'Breaths per minute'), oxygen: num(40, 100, 'Oxygen'),
-  weight: num(0.3, 350, 'Weight'), glucose: num(10, 900, 'Blood sugar'), takenAt: z.number().optional(),
+  temp: num(V.temp), systolic: num(V.systolic), diastolic: num(V.diastolic), pulse: num(V.pulse), breathing: num(V.breathing),
+  oxygen: num(V.oxygen), weight: num(V.weight), glucose: num(V.glucose), takenAt: z.number().optional(),
 });
+/** Checks and saves one set of measurements. */
+export function addVitals(req: FastifyRequest, patientId: string, input: z.infer<typeof vitalsSchema>, visitId: string | null) {
+  const { takenAt, ...values } = input;
+  if (!Object.values(values).some((v) => v !== undefined)) throw new HttpError(400, 'invalid', 'Enter at least one measurement.');
+  if ((values.systolic === undefined) !== (values.diastolic === undefined)) throw new HttpError(400, 'invalid', 'Blood pressure needs both numbers.');
+  const id = newId();
+  insert('vitals', { id, patient_id: patientId, values_enc: seal(values, 'vitals'), taken_by: req.user.id, taken_at: writtenAt(takenAt), visit_id: visitId });
+  audit(req, 'vitals.add', { patient: patientId, entity: id });
+  return id;
+}
+/** When something was written on the phone, which may be long before it could be sent. */
+export const writtenAt = (at: number | undefined, now = Date.now()) => (at && at <= now && at > now - 30 * 86_400_000 ? at : now);
 
 const words = ['palm', 'river', 'market', 'canoe', 'rice', 'pepper', 'mango', 'drum', 'coast', 'forest', 'lantern', 'basket', 'cotton', 'ginger', 'harbor', 'valley', 'garden', 'bridge', 'window', 'yellow', 'silver', 'morning', 'island', 'cassava', 'planet', 'copper', 'thunder', 'meadow', 'pocket', 'ribbon', 'saddle', 'timber'];
 export const tempPassword = () => `${[0, 1, 2].map(() => words[randomInt(words.length)]).join('-')}-${randomInt(100, 1000)}`;
@@ -38,6 +50,7 @@ function historyView(patientId: string, parent: boolean) {
 export default async function (api: FastifyInstance) {
   const clinician = { config: { roles: ['doctor', 'nurse'] as any } };
   const staff = { config: { roles: ['doctor', 'nurse', 'admin'] as any } };
+  const helping = { config: { roles: ['patient', 'worker', 'doctor', 'nurse'] as any } };
   const care = { config: { roles: ['patient', 'doctor', 'nurse'] as any } };
 
   api.get<{ Querystring: { q?: string } }>('/patients', staff, async (req) => {
@@ -87,6 +100,8 @@ export default async function (api: FastifyInstance) {
     return {
       patient: { id, name: p.name, phone: p.phone, code: p.code, dob: p.dob, age: ageOn(p.dob), sex: p.sex, county: p.county, community: p.community, travelTime: p.travel_time, ...open(p.private_enc, 'patient') },
       carers: guardiansOf(id),
+      // A parent hears of a teenager's health worker only from visits that are not private.
+      workers: workersOf(id).filter((w) => !parent || !mayKeepPrivate(id) || !!one('SELECT 1 FROM appointments WHERE patient_id = ? AND helper_id = ? AND private = 0', id, w.id)),
       history: historyView(id, parent),
       vitals: all(`SELECT v.*, u.name AS by_name FROM vitals v JOIN users u ON u.id = v.taken_by LEFT JOIN appointments a ON a.id = v.visit_id WHERE v.patient_id = ? AND ${parent ? 'coalesce(a.private, 0) = 0' : '1'} ORDER BY v.taken_at DESC LIMIT 20`, id)
         .map((v) => ({ id: v.id, at: v.taken_at, by: v.by_name, ...open(v.values_enc, 'vitals') })),
@@ -107,7 +122,7 @@ export default async function (api: FastifyInstance) {
     return { ok: true };
   });
 
-  api.post<P>('/patients/:id/history', care, async (req) => {
+  api.post<P>('/patients/:id/history', helping, async (req) => {
     const id = req.params.id === 'me' ? req.user.id : req.params.id;
     requireRecord(req, id);
     const b = parse(z.object({ kind: kinds, text: text(300), private: z.boolean().default(false) }), req.body);
@@ -120,7 +135,7 @@ export default async function (api: FastifyInstance) {
   /** Hidden, never erased: a removed allergy may matter later. Patients and carers can only remove what the family added. */
   api.delete<P>('/history/:id', care, async (req) => {
     const h = one('SELECT h.*, max(h.private, coalesce(a.private, 0)) AS hidden FROM history h LEFT JOIN appointments a ON a.id = h.visit_id WHERE h.id = ? AND h.removed_at IS NULL', req.params.id);
-    if (!h?.id || hiddenFrom(req.user, { patient_id: h.patient_id, private: h.hidden })) throw notFound('That entry');
+    if (!h?.id || hiddenFrom(req.user, { patient_id: h.patient_id, private: h.hidden, helper_id: null })) throw notFound('That entry');
     requireRecord(req, h.patient_id);
     if (req.user.role === 'patient' && one('SELECT role FROM users WHERE id = ?', h.added_by).role !== 'patient') throw new HttpError(403, 'forbidden', 'Your clinician added this. Ask them to change it.');
     run('UPDATE history SET removed_at = ?, removed_by = ? WHERE id = ?', Date.now(), req.user.id, h.id);
@@ -128,18 +143,10 @@ export default async function (api: FastifyInstance) {
     return { ok: true };
   });
 
-  api.post<P>('/patients/:id/vitals', care, async (req) => {
+  api.post<P>('/patients/:id/vitals', helping, async (req) => {
     const id = req.params.id === 'me' ? req.user.id : req.params.id;
     requireRecord(req, id);
-    const { takenAt, ...values } = parse(vitalsSchema, req.body);
-    if (!Object.values(values).some((v) => v !== undefined)) throw new HttpError(400, 'invalid', 'Enter at least one measurement.');
-    if ((values.systolic === undefined) !== (values.diastolic === undefined)) throw new HttpError(400, 'invalid', 'Blood pressure needs both numbers.');
-    const now = Date.now();
-    const at = takenAt && takenAt <= now && takenAt > now - 30 * 86_400_000 ? takenAt : now; // measured offline, sent later
-    const vid = newId();
-    insert('vitals', { id: vid, patient_id: id, values_enc: seal(values, 'vitals'), taken_by: req.user.id, taken_at: at, visit_id: visitFor(req.user, id) });
-    audit(req, 'vitals.add', { patient: id, entity: vid });
-    return { id: vid };
+    return { id: addVitals(req, id, parse(vitalsSchema, req.body), visitFor(req.user, id)) };
   });
 
   // --- Access without an existing visit: allowed, but explained, time-limited and visible to the patient
@@ -150,7 +157,7 @@ export default async function (api: FastifyInstance) {
     insert('access_grants', { user_id: req.user.id, patient_id: req.params.id, reason_enc: seal(reason, 'grant'), created_at: now, expires_at: now + 86_400_000 });
     audit(req, 'record.reason_given', { patient: req.params.id });
     // A teenager may have phoned about something private, so their parents are not told. The teenager is.
-    notifyPatient({ patient_id: req.params.id, private: mayKeepPrivate(req.params.id) ? 1 : 0 }, { title: 'Your record was opened', body: `${req.user.name} opened your health record. See the reason in your record.`, link: '/record' });
+    notifyPatient({ patient_id: req.params.id, private: mayKeepPrivate(req.params.id) ? 1 : 0, helper_id: null }, { title: 'Your record was opened', body: `${req.user.name} opened your health record. See the reason in your record.`, link: '/record' });
     return { ok: true };
   });
   api.get<{ Querystring: { for?: string } }>('/me/access-log', { config: { roles: ['patient'] } }, async (req) => {
@@ -161,8 +168,8 @@ export default async function (api: FastifyInstance) {
     // "Dr Kollie opened this record today" can give away a private visit. For a teenager, parents see only clinicians they already know of.
     if (id !== req.user.id && (mayKeepPrivate(id) || one('SELECT 1 FROM appointments WHERE patient_id = ? AND private = 1', id))) {
       return views.filter((v) => v.role === 'patient' || !!one(`SELECT 1 WHERE
-        (EXISTS (SELECT 1 FROM appointments WHERE patient_id = :p AND private = 0 AND (provider_id = :u OR triaged_by = :u)) OR EXISTS (SELECT 1 FROM patients WHERE user_id = :p AND registered_by = :u))
-        AND NOT EXISTS (SELECT 1 FROM appointments WHERE patient_id = :p AND private = 1 AND (provider_id = :u OR triaged_by = :u) AND created_at <= :at)`, { p: id, u: v.actor_id, at: v.at }))
+        (EXISTS (SELECT 1 FROM appointments WHERE patient_id = :p AND private = 0 AND (provider_id = :u OR triaged_by = :u OR helper_id = :u)) OR EXISTS (SELECT 1 FROM patients WHERE user_id = :p AND registered_by = :u))
+        AND NOT EXISTS (SELECT 1 FROM appointments WHERE patient_id = :p AND private = 1 AND (provider_id = :u OR triaged_by = :u OR helper_id = :u) AND created_at <= :at)`, { p: id, u: v.actor_id, at: v.at }))
         .slice(0, 50).map(({ actor_id: _a, ...v }) => v); // hidden rows are dropped before the limit, so they cannot push others off the list
     }
     return [...views.slice(0, 50).map(({ actor_id: _a, ...v }) => v), ...grants].sort((a, b) => b.at - a.at);

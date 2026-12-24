@@ -9,7 +9,9 @@ export function day(at: number) {
   return d === 0 ? 'Today' : d === DAY ? 'Tomorrow' : d === -DAY ? 'Yesterday' : Math.abs(d) > 300 * DAY ? Y.format(at) : D.format(at);
 }
 export const dayTime = (at: number) => `${day(at)}, ${time(at)}`;
-export const date = (at: number | string) => Y.format(typeof at === 'string' ? Date.parse(at) : at);
+// A calendar date has no time zone. Liberia was 44 minutes behind GMT until 1972, which would show older birth dates one day early.
+const CAL = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' });
+export const date = (at: number | string) => (typeof at === 'string' ? CAL.format(Date.parse(at)) : Y.format(at));
 export const weekday = (at: number) => W.format(at);
 export function ago(at: number) {
   const m = Math.max(0, Math.round((Date.now() - at) / 60_000));

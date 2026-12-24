@@ -46,7 +46,7 @@ export function endCall(appt: string, reason = 'ended') {
 }
 
 const visit = (appt: unknown) => (typeof appt === 'string'
-  ? one(`SELECT a.id, a.status, a.patient_id, a.provider_id, a.private FROM appointments a WHERE a.id = ?`, appt) : undefined);
+  ? one(`SELECT a.id, a.status, a.patient_id, a.provider_id, a.private, a.helper_id FROM appointments a WHERE a.id = ?`, appt) : undefined);
 
 const nameOf = (id: string) => one('SELECT name FROM users WHERE id = ?', id)?.name;
 const ringing = (appt: string, call: Call) => ({ t: 'call:ring', appt, from: nameOf(call.callerUser), video: call.video, patient: { id: call.calleeUser, name: nameOf(call.calleeUser) } });

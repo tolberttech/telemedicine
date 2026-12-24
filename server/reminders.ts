@@ -24,7 +24,7 @@ export function runReminders(now = Date.now()) {
 
   const t = today(now), early = today(now + 2 * DAY);
   if (new Date(now).getUTCHours() >= 8) { // no text messages in the middle of the night
-    for (const f of all(`SELECT f.*, a.private, u.name AS provider FROM follow_ups f JOIN users u ON u.id = f.provider_id JOIN appointments a ON a.id = f.appointment_id WHERE f.status = 'open' AND f.due_date <= ? AND f.due_date >= ?`, early, today(now - 7 * DAY))) {
+    for (const f of all(`SELECT f.*, a.private, a.helper_id, u.name AS provider FROM follow_ups f JOIN users u ON u.id = f.provider_id JOIN appointments a ON a.id = f.appointment_id WHERE f.status = 'open' AND f.due_date <= ? AND f.due_date >= ?`, early, today(now - 7 * DAY))) {
       const due = f.due_date <= t;
       notifyPatient(f, {
         title: due ? 'Your follow-up is due' : 'Follow-up coming up', link: '/book', dedupe: `follow:${f.id}:${due ? 'due' : 'early'}`, sms: true,

@@ -44,6 +44,9 @@ tx(() => {
   const tina = patient('Tina Dolo', '+231770000009', `${new Date(now).getUTCFullYear() - 16}-01-15`, 'female', 'Lofa', 'Zorzor', 'over_3h');
   insert('family_links', { guardian_id: people[0], child_id: tina, relation: 'mother', created_at: now, created_by: people[0] });
   const [martha, joseph, hawa, samuel] = people, [kollie, weah] = staff;
+  const moses = user('worker', 'Moses Zaza', '+231770000010');
+  const mary = patient('Mary Flomo', null, '1959-07-01', 'female', 'Lofa', 'Yeala', 'over_3h');
+  insert('worker_links', { worker_id: moses, patient_id: mary, created_at: now - 20 * DAY });
   const visit = (o: Record<string, unknown>) => { const id = newId(); insert('appointments', { id, updated_at: now, created_at: now, kind: 'now', mode: 'audio', status: 'waiting', ...o }); return id; };
   const note = (visitId: string, author: string, body: object, disposition: string, at: number) =>
     insert('notes', { id: newId(), appointment_id: visitId, author_id: author, body_enc: seal({ complaint: '', findings: '', diagnosis: '', diagnosisDetail: '', plan: '', advice: '', referTo: '', ...body }, 'note'), disposition, signed_at: at, updated_at: at });
@@ -62,6 +65,10 @@ tx(() => {
   for (const [kind, text] of [['allergy', 'Penicillin: rash and swelling'], ['condition', 'High blood pressure'], ['medication', 'Amlodipine 5 mg, mornings']]) insert('history', { id: newId(), patient_id: martha, kind, text_enc: seal(text, 'history'), added_by: kollie, created_at: now - 9 * DAY });
   for (const [ago, sys, dia] of [[9, 148, 94], [4, 141, 90], [1, 136, 86]]) insert('vitals', { id: newId(), patient_id: martha, taken_by: martha, taken_at: now - ago * DAY, values_enc: seal({ systolic: sys, diastolic: dia, pulse: 78 }, 'vitals') });
 
+  const helped = visit({ patient_id: mary, provider_id: weah, helper_id: moses, status: 'completed', reason_enc: seal('Sore on left foot, not healing', 'reason'), created_at: now - 6 * DAY, started_at: now - 6 * DAY + 600_000, ended_at: now - 6 * DAY + 1_500_000 });
+  note(helped, weah, { diagnosis: 'Skin infection or rash', advice: 'Wash the sore with clean water every day and keep it covered. Go to the clinic if it smells, spreads, or there is fever.' }, 'follow_up', now - 6 * DAY + 1_500_000);
+  insert('follow_ups', { id: newId(), patient_id: mary, provider_id: weah, appointment_id: helped, due_date: today(now + DAY), reason_enc: seal('Look at the foot again and send a photo', 'follow'), created_at: now - 6 * DAY });
+
   visit({ patient_id: joseph, mode: 'audio', reason_enc: seal('Fever since yesterday and body is shaking', 'reason'), urgency: 'soon', created_at: now - 22 * 60_000 });
   visit({ patient_id: hawa, mode: 'chat', reason_enc: seal('Skin rash on my arm, I can send a picture', 'reason'), created_at: now - 9 * 60_000 });
   visit({ patient_id: samuel, mode: 'audio', reason_enc: seal('Chest feels tight when walking', 'reason'), urgency: 'urgent', needs_doctor: 1, triaged_by: weah, triage_enc: seal('72-year-old man. Chest tightness when walking for 3 days, none at rest now. BP 152/90. Please see first.', 'triage'), created_at: now - 14 * 60_000 });
@@ -73,4 +80,5 @@ console.log(`Demo ready. Every password is: ${PASSWORD}
   Doctor   0770000002
   Nurse    0770000003
   Patient  0770000004  (mother of Joy, 5, and Tina, 16)
-  Teenager 0770000009`);
+  Teenager 0770000009
+  Health worker 0770000010`);

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { DIAGNOSES, DISPOSITIONS, RX_VALID_DAYS } from '../../shared/constants.ts';
-import { getOwnVisit, getVisit, hiddenFrom, personFor, requireRecord } from '../access.ts';
+import { getOwnVisit, getVisit, hiddenFrom, onPatientSide, personFor, requireRecord } from '../access.ts';
 import { humanCode, newId, open, seal } from '../crypto.ts';
 import { all, insert, one, run, tx } from '../db.ts';
 import type { About } from '../family.ts';
@@ -17,7 +17,7 @@ const noteBody = z.object({ complaint: optText(4000), findings: optText(4000), d
 const disposition = z.enum(Object.keys(DISPOSITIONS) as [keyof typeof DISPOSITIONS]);
 const rxItem = z.object({ drug: text(120, 2), strength: text(60), form: text(40), dose: text(80), frequency: text(80), days: z.number().int().min(1, 'Days must be 1 or more').max(180, 'Days cannot be more than 180'), quantity: text(40), instructions: optText(300) });
 
-const visitOf = (r: { appointment_id: string }) => one('SELECT patient_id, private FROM appointments WHERE id = ?', r.appointment_id) as About;
+const visitOf = (r: { appointment_id: string }) => one('SELECT patient_id, private, helper_id FROM appointments WHERE id = ?', r.appointment_id) as About;
 
 export function rxView(r: any) {
   const by = one('SELECT u.name, p.title, p.licence_no, p.facility FROM users u LEFT JOIN providers p ON p.user_id = u.id WHERE u.id = ?', r.prescriber_id);
@@ -28,13 +28,13 @@ export function rxView(r: any) {
 }
 
 export default async function (api: FastifyInstance) {
-  const care = { config: { roles: ['patient', 'doctor', 'nurse'] as any } };
+  const care = { config: { roles: ['patient', 'worker', 'doctor', 'nurse'] as any } };
   const clinician = { config: { roles: ['doctor', 'nurse'] as any } };
 
   // --- Notes. The patient sees the diagnosis, advice and referral; the working notes stay with clinicians.
   api.get<P>('/visits/:id/summary', care, async (req) => {
     const a = getVisit(req, req.params.id);
-    const isPatient = req.user.role === 'patient';
+    const isPatient = onPatientSide(req.user);
     if (!isPatient) requireRecord(req, a.patient_id);
     const notes = all(`SELECT n.*, u.name FROM notes n JOIN users u ON u.id = n.author_id WHERE n.appointment_id = ? AND (n.signed_at IS NOT NULL OR n.author_id = ?)`, a.id, req.user.id).map((n) => {
       const body = open(n.body_enc, 'note');
@@ -109,6 +109,7 @@ export default async function (api: FastifyInstance) {
     const r = one('SELECT * FROM prescriptions WHERE id = ?', req.params.id);
     if (!r) throw notFound('That prescription');
     requireRecord(req, r.patient_id);
+    if (req.user.role === 'worker') getVisit(req, r.appointment_id); // only from visits they helped with
     if (hiddenFrom(req.user, visitOf(r))) throw notFound('That prescription');
     const p = one('SELECT u.name, p.dob, p.code FROM users u JOIN patients p ON p.user_id = u.id WHERE u.id = ?', r.patient_id);
     return { ...rxView(r), patient: { id: r.patient_id, name: p.name, age: ageOn(p.dob), code: p.code } };
@@ -161,7 +162,7 @@ export default async function (api: FastifyInstance) {
     sendPatient(a, { t: 'visit', appt: a.id });
     return { id };
   });
-  api.get<{ Querystring: { for?: string } }>('/follow-ups', care, async (req) => {
+  api.get<{ Querystring: { for?: string } }>('/follow-ups', { config: { roles: ['patient', 'doctor', 'nurse'] } }, async (req) => {
     const isPatient = req.user.role === 'patient', mine = isPatient ? 'patient_id' : 'provider_id';
     return all(`SELECT f.*, u.name AS patient, p.name AS provider, a.private FROM follow_ups f JOIN appointments a ON a.id = f.appointment_id JOIN users u ON u.id = f.patient_id JOIN users p ON p.id = f.provider_id WHERE f.${mine} = ? AND f.status = 'open' ORDER BY f.due_date LIMIT 100`, isPatient ? personFor(req, req.query.for) : req.user.id)
       .filter((f) => !hiddenFrom(req.user, f)).map((f) => ({ id: f.id, private: !!f.private, dueDate: f.due_date, reason: open(f.reason_enc, 'follow'), patient: { id: f.patient_id, name: f.patient }, provider: { id: f.provider_id, name: f.provider } }));
@@ -176,7 +177,7 @@ export default async function (api: FastifyInstance) {
   });
 
   // --- Notifications
-  const anyone = { config: { roles: ['patient', 'doctor', 'nurse', 'admin'] as any } };
+  const anyone = { config: { roles: ['patient', 'worker', 'doctor', 'nurse', 'admin'] as any } };
   api.get('/notifications', anyone, async (req) => all('SELECT id, title, body, link, created_at AS at, read_at AS readAt FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 40', req.user.id));
   api.post('/notifications/read', anyone, async (req) => {
     run('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL', Date.now(), req.user.id);

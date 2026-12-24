@@ -17,10 +17,11 @@ import adminRoutes from './routes/admin.ts';
 import authRoutes from './routes/auth.ts';
 import careRoutes from './routes/care.ts';
 import familyRoutes from './routes/family.ts';
+import outreachRoutes from './routes/outreach.ts';
 import patientRoutes from './routes/patients.ts';
 import visitRoutes from './routes/visits.ts';
 
-const ANYONE = ['patient', 'doctor', 'nurse', 'admin'] as const;
+const ANYONE = ['patient', 'worker', 'doctor', 'nurse', 'admin'] as const;
 
 export async function buildApp(opts: { logger?: boolean } = {}) {
   const app = Fastify({
@@ -120,6 +121,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     await api.register(familyRoutes);
     await api.register(visitRoutes);
     await api.register(careRoutes);
+    await api.register(outreachRoutes);
     await api.register(adminRoutes);
   }, { prefix: '/api' });
 

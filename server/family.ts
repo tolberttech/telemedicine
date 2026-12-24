@@ -12,9 +12,17 @@ export const isGuardian = (guardianId: string, childId: string) => !!one(`SELECT
 export const guardiansOf = (childId: string) =>
   all<{ id: string; name: string; phone: string | null; relation: string }>(`SELECT g.id, g.name, g.phone, f.relation FROM ${CURRENT} AND f.child_id = ? ORDER BY f.created_at`, childId);
 /** Something about a patient that may be private from their parents. Read it from the appointment, never guess it. */
-export interface About { patient_id: string; private: number }
-/** Everyone on the patient's side who may know about this: the patient and, unless it is private, their carers. */
-export const circle = (a: About) => [a.patient_id, ...(a.private ? [] : guardiansOf(a.patient_id).map((g) => g.id))];
+export interface About { patient_id: string; private: number; /** The health worker helping with this visit. */ helper_id: string | null }
+
+/** Community health workers bring care to people without a smartphone. The patient can end this at any time. */
+export const worksWith = (workerId: string, patientId: string) => !!one(`SELECT 1 FROM worker_links l JOIN users w ON w.id = l.worker_id
+  WHERE l.ended_at IS NULL AND w.active = 1 AND l.worker_id = ? AND l.patient_id = ?`, workerId, patientId);
+export const workersOf = (patientId: string) => all<{ id: string; name: string; phone: string }>(`SELECT w.id, w.name, w.phone FROM worker_links l JOIN users w ON w.id = l.worker_id
+  WHERE l.ended_at IS NULL AND w.active = 1 AND l.patient_id = ? ORDER BY l.created_at`, patientId);
+export const helperOf = (a: About) => (a.helper_id && worksWith(a.helper_id, a.patient_id) ? a.helper_id : null);
+
+/** Everyone on the patient's side who may know about this: the patient, the health worker helping with it and, unless it is private, their carers. */
+export const circle = (a: About) => [a.patient_id, ...[helperOf(a)].filter((x) => x !== null), ...(a.private ? [] : guardiansOf(a.patient_id).map((g) => g.id))];
 
 /** Old enough to keep a visit from their parents, and still a child in this system. */
 export function mayKeepPrivate(patientId: string) {

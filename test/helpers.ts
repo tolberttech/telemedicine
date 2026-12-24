@@ -25,10 +25,10 @@ export class Client {
   post = (u: string, b: unknown = {}, h?: Record<string, string>) => this.req('POST', u, b, h);
   async login() { const r = await this.post('/auth/login', { login: this.phone, password: PW }); if (r.status !== 200) throw new Error(JSON.stringify(r.body)); return this; }
 }
-export async function staff(role: 'doctor' | 'nurse' | 'admin', opts: { prescribe?: boolean; hours?: boolean } = {}) {
+export async function staff(role: 'worker' | 'doctor' | 'nurse' | 'admin', opts: { prescribe?: boolean; hours?: boolean } = {}) {
   const c = new Client(); c.id = newId(); c.phone = `+23177${String(++n).padStart(7, '0')}`;
   insert('users', { id: c.id, role, name: `${role} ${n}`, phone: c.phone, password_hash: hash, created_at: Date.now() });
-  if (role !== 'admin') insert('providers', { user_id: c.id, licence_no: 'L1', can_prescribe: (opts.prescribe ?? role === 'doctor') ? 1 : 0 });
+  if (role === 'doctor' || role === 'nurse') insert('providers', { user_id: c.id, licence_no: 'L1', can_prescribe: (opts.prescribe ?? role === 'doctor') ? 1 : 0 });
   if (opts.hours) for (let d = 0; d < 7; d++) insert('availability', { provider_id: c.id, weekday: d, start_min: 0, end_min: 1440 });
   return c.login();
 }

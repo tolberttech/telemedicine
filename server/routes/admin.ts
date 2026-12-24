@@ -37,6 +37,7 @@ export function buildReport(from: string, to: string) {
     totals: {
       visits: visits.length, completed: done.length, cancelled: visits.filter((v) => v.status === 'cancelled').length, missed,
       missedRate: done.length + missed ? missed / (done.length + missed) : null, medianWait: median(waits), patients: new Set(done.map((v) => v.patient_id)).size,
+      helped: done.filter((v) => v.helper_id).length,
       farPatients: new Set(done.filter((v) => v.travel_time !== 'under_1h').map((v) => v.patient_id)).size,
       newPatients: n('SELECT count(*) AS n FROM patients WHERE consent_at >= ? AND consent_at < ?'),
       prescriptions: n('SELECT count(*) AS n FROM prescriptions WHERE created_at >= ? AND created_at < ?'),
@@ -77,18 +78,20 @@ export default async function (api: FastifyInstance) {
   });
 
   // --- Staff
+  /** Only clinicians have a licence, booking hours and a place in the list patients choose from. */
+  const books = (role: string) => role === 'doctor' || role === 'nurse';
   const staffFields = z.object({ name: text(100, 2), title: optText(60), specialty: optText(100), licenceNo: optText(60), facility: optText(120), languages: optText(120), canPrescribe: z.boolean().default(false) });
   api.get('/admin/staff', admin, async () => all(`SELECT u.*, p.title, p.specialty, p.licence_no, p.facility, p.languages, p.can_prescribe FROM users u LEFT JOIN providers p ON p.user_id = u.id WHERE u.role != 'patient' ORDER BY u.active DESC, u.role, u.name`)
     .map((u) => ({ id: u.id, role: u.role, name: u.name, phone: u.phone, active: !!u.active, twoFactor: !!u.totp_on, title: u.title ?? '', specialty: u.specialty ?? '', licenceNo: u.licence_no ?? '', facility: u.facility ?? '', languages: u.languages ?? '', canPrescribe: !!u.can_prescribe })));
   const providerRow = (b: z.infer<typeof staffFields>) => [b.title, b.specialty, b.licenceNo, b.facility, b.languages || 'English', b.canPrescribe ? 1 : 0];
   api.post('/admin/staff', admin, async (req) => {
-    const b = parse(staffFields.extend({ role: z.enum(['doctor', 'nurse', 'admin']), phone: phoneField }), req.body);
-    if (b.role !== 'admin' && b.canPrescribe && !b.licenceNo) throw new HttpError(400, 'invalid', 'Add the licence number of anyone who can prescribe.', { field: 'licenceNo' });
+    const b = parse(staffFields.extend({ role: z.enum(['worker', 'doctor', 'nurse', 'admin']), phone: phoneField }), req.body);
+    if (books(b.role) && b.canPrescribe && !b.licenceNo) throw new HttpError(400, 'invalid', 'Add the licence number of anyone who can prescribe.', { field: 'licenceNo' });
     const password = tempPassword(), hash = await hashPassword(password), id = newId();
     tx(() => {
       if (one('SELECT 1 FROM users WHERE phone = ?', b.phone)) throw conflict('phone_taken', 'That phone number already has an account.');
       insert('users', { id, role: b.role, name: b.name, phone: b.phone, password_hash: hash, must_change: 1, created_at: Date.now() });
-      if (b.role !== 'admin') run('INSERT INTO providers (user_id, title, specialty, licence_no, facility, languages, can_prescribe) VALUES (?,?,?,?,?,?,?)', id, ...providerRow(b));
+      if (books(b.role)) run('INSERT INTO providers (user_id, title, specialty, licence_no, facility, languages, can_prescribe) VALUES (?,?,?,?,?,?,?)', id, ...providerRow(b));
     });
     audit(req, 'staff.create', { entity: id, detail: b.role });
     return { id, password };
@@ -97,9 +100,9 @@ export default async function (api: FastifyInstance) {
     const u = one(`SELECT role FROM users WHERE id = ? AND role != 'patient'`, req.params.id);
     if (!u) throw notFound('That person');
     const b = parse(staffFields, req.body);
-    if (u.role !== 'admin' && b.canPrescribe && !b.licenceNo) throw new HttpError(400, 'invalid', 'Add the licence number of anyone who can prescribe.', { field: 'licenceNo' });
+    if (books(u.role) && b.canPrescribe && !b.licenceNo) throw new HttpError(400, 'invalid', 'Add the licence number of anyone who can prescribe.', { field: 'licenceNo' });
     run('UPDATE users SET name = ? WHERE id = ?', b.name, req.params.id);
-    if (u.role !== 'admin') run('UPDATE providers SET title = ?, specialty = ?, licence_no = ?, facility = ?, languages = ?, can_prescribe = ? WHERE user_id = ?', ...providerRow(b), req.params.id);
+    if (books(u.role)) run('UPDATE providers SET title = ?, specialty = ?, licence_no = ?, facility = ?, languages = ?, can_prescribe = ? WHERE user_id = ?', ...providerRow(b), req.params.id);
     audit(req, 'staff.update', { entity: req.params.id, detail: b.canPrescribe ? 'can prescribe' : 'cannot prescribe' });
     return { ok: true };
   });

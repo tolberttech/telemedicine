@@ -12,10 +12,12 @@ import { PharmacyPage, Start } from './pages/start.tsx';
 import { PatientVisit } from './pages/visit.tsx';
 
 const Clinic = lazy(() => import('./pages/clinic.tsx').then((m) => m.Clinic));
+const Outreach = lazy(() => import('./pages/outreach.tsx').then((m) => m.Outreach));
 const Admin = lazy(() => import('./pages/admin.tsx').then((m) => m.Admin));
 
 const NAV: Record<string, [string, IconName, string][]> = {
   patient: [['/', 'home', 'Home'], ['/visits', 'calendar', 'Visits'], ['/record', 'record', 'Record'], ['/profile', 'user', 'Profile']],
+  worker: [['/', 'home', 'Home'], ['/people', 'users', 'People'], ['/profile', 'user', 'Profile']],
   clinician: [['/', 'list', 'Today'], ['/patients', 'users', 'Patients'], ['/follow-ups', 'clock', 'Follow-ups'], ['/hours', 'calendar', 'My hours'], ['/profile', 'user', 'Profile']],
   admin: [['/', 'chart', 'Reports'], ['/staff', 'users', 'Staff'], ['/patients', 'user', 'Patients'], ['/activity', 'list', 'Activity'], ['/settings', 'gear', 'Settings']],
 };
@@ -70,14 +72,14 @@ export function App() {
   if (user.mustChange || user.mustSet2fa) return <><MustSetUp /><Toast /></>;
   if (p === '/pharmacy') return <PharmacyPage />;
   if (target && user.role === 'patient') return null;
-  const role = user.role === 'patient' || user.role === 'admin' ? user.role : 'clinician', tab = `/${p.split('/')[1]}`;
-  const under: Record<string, string> = role === 'patient' ? { '/visit': '/visits', '/rx': '/record' } : { '/patient': '/patients', '/past': '/patients', '/visit': '/' };
+  const role = user.role === 'doctor' || user.role === 'nurse' ? 'clinician' : user.role, tab = `/${p.split('/')[1]}`;
+  const under: Record<string, string> = role === 'patient' ? { '/visit': '/visits', '/rx': '/record' } : role === 'worker' ? { '/person': '/people', '/book': '/people', '/link': '/people', '/visit': '/', '/help': '/' } : { '/patient': '/patients', '/past': '/patients', '/visit': '/' };
   const at = under[tab] ?? tab;
   return <div class="shell">
     <header class="top"><div><Link to="/"><strong>{cfg.clinicName}</strong></Link><span class="grow" /><NetPill /><Bell /></div><div class="cloth" style={{ minHeight: 0, padding: 0 }} /></header>
     {role === 'patient' && <CaringBar />}
     <nav class="nav" aria-label="Main">{NAV[role].map(([to, icon, label]) => <Link key={to} to={to} aria-current={at === to ? 'page' : undefined}><Icon name={icon} /><span>{label}</span></Link>)}</nav>
-    {p === '/notifications' ? <Notifications /> : tab === '/rx' && role !== 'admin' ? <RxPage id={p.split('/')[2]} key={p} /> : role === 'patient' ? <PatientApp p={p} key={child} /> : role === 'admin' ? <Admin p={p} /> : <Clinic p={p} />}
+    {p === '/notifications' ? <Notifications /> : tab === '/rx' && role !== 'admin' ? <RxPage id={p.split('/')[2]} key={p} /> : role === 'patient' ? <PatientApp p={p} key={child} /> : role === 'worker' ? <Outreach p={p} /> : role === 'admin' ? <Admin p={p} /> : <Clinic p={p} />}
     <CallView /><Toast />
   </div>;
 }

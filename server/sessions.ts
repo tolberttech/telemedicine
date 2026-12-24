@@ -13,8 +13,9 @@ const HOUR = 3_600_000;
 export function startSession(reply: FastifyReply, user: { id: string; role: string }, shared: boolean) {
   const token = randomBytes(32).toString('base64url');
   const now = Date.now();
-  const life = shared ? 2 * HOUR : user.role === 'patient' ? 30 * 24 * HOUR : 12 * HOUR;
-  const idle = shared ? 0.5 * HOUR : user.role === 'patient' ? life : 4 * HOUR;
+  // Health workers may be days away from any network, so theirs last a week.
+  const life = shared ? 2 * HOUR : user.role === 'patient' ? 30 * 24 * HOUR : user.role === 'worker' ? 7 * 24 * HOUR : 12 * HOUR;
+  const idle = shared ? 0.5 * HOUR : user.role === 'patient' || user.role === 'worker' ? life : 4 * HOUR;
   insert('sessions', { token_hash: sha256(token), user_id: user.id, created_at: now, seen_at: now, expires_at: now + life, idle_ms: idle });
   reply.setCookie(COOKIE, token, {
     path: '/', httpOnly: true, sameSite: 'strict', secure: config.secureCookies,

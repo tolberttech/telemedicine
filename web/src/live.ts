@@ -25,8 +25,8 @@ function connect() {
     lastHeard = Date.now();
     const m = JSON.parse(e.data);
     if (m.t === 'notification') { if (path.get() !== m.link.split('?')[0]) say(m.title); // the screen they are on already shows it
-      refresh('/notifications', '/follow-ups', '/family'); }
-    if (m.t === 'visit') refresh('/visits', '/patients', '/family');
+      refresh('/notifications', '/follow-ups', '/family', '/outreach'); }
+    if (m.t === 'visit') refresh('/visits', '/patients', '/family', '/outreach');
     if (m.t === 'family') refresh();
     if (m.t === 'queue') refresh('/queue');
     handlers.forEach((f) => f(m));

@@ -1,7 +1,7 @@
 import { config } from './config.ts';
 import { newId, open, seal } from './crypto.ts';
 import { all, getSettings, insert, one, run } from './db.ts';
-import { type About, guardiansOf } from './family.ts';
+import { type About, guardiansOf, helperOf } from './family.ts';
 import { sendTo } from './realtime.ts';
 
 interface Note { title: string; body: string; link: string; dedupe?: string; sms?: boolean }
@@ -14,8 +14,12 @@ export function notify(userId: string, n: Note) { deliver(userId, n); }
  * If the visit is private only the patient is told, and a text says nothing about why: the phone may be a parent's.
  */
 export function notifyPatient(a: About, n: Note) {
-  const userId = a.patient_id;
-  if (a.private) return deliver(userId, n, 'You have a new message in the app.');
+  const userId = a.patient_id, quiet = 'You have a new message in the app.', helper = helperOf(a);
+  if (helper) {
+    const name = one('SELECT name FROM users WHERE id = ?', userId).name;
+    deliver(helper, { ...n, title: `${name}: ${n.title}`, body: `For ${name}: ${n.body}`, link: n.link === '/book' ? `/person/${userId}` : n.link, dedupe: n.dedupe && `${n.dedupe}:${helper}` }, a.private ? quiet : undefined);
+  }
+  if (a.private) return deliver(userId, n, quiet);
   for (const g of guardiansOf(userId)) {
     const child = one('SELECT name FROM users WHERE id = ?', userId).name;
     deliver(g.id, { ...n, title: `${child}: ${n.title}`, body: `For ${child}: ${n.body}`, link: `${n.link}?for=${userId}`, dedupe: n.dedupe && `${n.dedupe}:${g.id}` });

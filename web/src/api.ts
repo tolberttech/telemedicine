@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
+import type { Role } from '../../shared/constants.ts';
 import { careFor, sharedPhone, store } from './store.ts';
 
-export interface Me { id: string; role: 'patient' | 'doctor' | 'nurse' | 'admin'; name: string; phone: string | null; code?: string; age?: number; title?: string; canPrescribe?: boolean; mustChange: boolean; twoFactor: boolean; mustSet2fa: boolean }
+export interface Me { id: string; role: Role; name: string; phone: string | null; code?: string; age?: number; title?: string; canPrescribe?: boolean; mustChange: boolean; twoFactor: boolean; mustSet2fa: boolean }
 export const me = store<Me | null>(null);
 /** False when the last request could not reach the server, whatever the phone's own signal bars say. */
 export const online = store(navigator.onLine);
@@ -164,6 +165,9 @@ setInterval(() => {
   else if (outbox.get().some((w) => !w.error)) void flush();
 }, 15_000);
 
+/** Patients, their parents, and health workers sitting with them. */
+export const patientSide = () => ['patient', 'worker'].includes(me.get()?.role ?? '');
+
 // --- Family
 export interface Child { id: string; name: string; code: string; age: number; grown: boolean; sex?: string; relation?: string; carers?: string[]; visit?: { id: string; status: string; startsAt: number | null } | null }
 
@@ -173,7 +177,8 @@ const remembered = {
     try {
       const r = JSON.parse(localStorage.getItem('me') || 'null');
       // Staff phones hold other people's records, so they stop opening offline after 12 hours.
-      return r && (r.m.role === 'patient' || Date.now() - r.at < 12 * 3_600_000) ? r.m : null;
+      // Health workers get a week, because the places they work may have no network at all.
+      return r && (r.m.role === 'patient' || Date.now() - r.at < (r.m.role === 'worker' ? 7 * 24 : 12) * 3_600_000) ? r.m : null;
     } catch { return null; }
   },
   set: (m: Me | null) => { try { if (m && !sharedPhone.get()) localStorage.setItem('me', JSON.stringify({ m, at: Date.now() })); else localStorage.removeItem('me'); } catch { /* private mode */ } },

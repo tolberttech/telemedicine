@@ -144,12 +144,38 @@ ALTER TABLE appointments ADD COLUMN private_by TEXT REFERENCES users(id);
 ALTER TABLE history ADD COLUMN visit_id TEXT REFERENCES appointments(id);
 ALTER TABLE history ADD COLUMN private INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE vitals ADD COLUMN visit_id TEXT REFERENCES appointments(id);
+`, `
+-- SQLite cannot change a CHECK, so the table is copied to allow the new 'worker' role. Foreign keys are off while this runs, and checked after.
+CREATE TABLE users_new (
+  id TEXT PRIMARY KEY, role TEXT NOT NULL CHECK (role IN ('patient','worker','doctor','nurse','admin')),
+  name TEXT NOT NULL, phone TEXT UNIQUE, password_hash TEXT NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1, must_change INTEGER NOT NULL DEFAULT 0,
+  totp_enc BLOB, totp_on INTEGER NOT NULL DEFAULT 0, totp_step INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0, locked_until INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL
+);
+INSERT INTO users_new (id, role, name, phone, password_hash, active, must_change, totp_enc, totp_on, totp_step, failed, locked_until, created_at)
+  SELECT id, role, name, phone, password_hash, active, must_change, totp_enc, totp_on, totp_step, failed, locked_until, created_at FROM users;
+DROP TABLE users;
+ALTER TABLE users_new RENAME TO users;
+CREATE TABLE worker_links (
+  worker_id TEXT NOT NULL REFERENCES users(id), patient_id TEXT NOT NULL REFERENCES patients(user_id), created_at INTEGER NOT NULL, ended_at INTEGER
+);
+CREATE UNIQUE INDEX worker_current ON worker_links(worker_id, patient_id) WHERE ended_at IS NULL;
+CREATE INDEX worker_patient ON worker_links(patient_id);
+ALTER TABLE appointments ADD COLUMN helper_id TEXT REFERENCES users(id);
+CREATE INDEX appt_helper ON appointments(helper_id, patient_id);
 `];
 
 const version = db.pragma('user_version', { simple: true }) as number;
+db.pragma('foreign_keys = OFF'); // cannot be switched inside a transaction
 for (let i = version; i < migrations.length; i++) {
-  db.transaction(() => { db.exec(migrations[i]); db.pragma(`user_version = ${i + 1}`); })();
+  db.transaction(() => {
+    db.exec(migrations[i]);
+    if ((db.pragma('foreign_key_check') as unknown[]).length) throw new Error(`Database update ${i + 1} would break links between records. Nothing was changed.`);
+    db.pragma(`user_version = ${i + 1}`);
+  })();
 }
+db.pragma('foreign_keys = ON');
 
 const cache = new Map<string, Database.Statement>();
 function prep(sql: string) {

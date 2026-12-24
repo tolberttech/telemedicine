@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { COUNTIES, TRAVEL_TIMES } from '../../../shared/constants.ts';
-import { clinic, isTeen, me, refresh, sendOrKeep, useData } from '../api.ts';
+import { clinic, isTeen, me, patientSide, refresh, sendOrKeep, useData } from '../api.ts';
 import { date, day, dayTime, MODE, rxCode, STATUS, time, weekday } from '../format.ts';
 import { caringFor, dataSaver, go, say } from '../store.ts';
 import { Area, Avatar, Button, Card, Choices, Data, Empty, Field, FormError, Icon, Link, MODES, Notice, Page, PrivateTag, Select, Tag, useForm } from '../ui.tsx';
@@ -44,7 +44,7 @@ export function Home() {
 }
 
 // General danger signs in plain words. The clinic's medical lead should review this list before launch.
-const DANGER = ['Hard to breathe', 'Heavy bleeding', 'Bad chest pain', 'Fainted or cannot wake up', 'Fits or seizures', 'Pregnant with bleeding, bad headache or fits', 'Child too weak to drink or breastfeed', 'Weak on one side, or cannot talk well'];
+export const DANGER = ['Hard to breathe', 'Heavy bleeding', 'Bad chest pain', 'Fainted or cannot wake up', 'Fits or seizures', 'Pregnant with bleeding, bad headache or fits', 'Child too weak to drink or breastfeed', 'Weak on one side, or cannot talk well'];
 export function Emergency({ onAlso }: { onAlso?: () => void }) {
   const cfg = clinic.use();
   const body = <div class="emergency" role="alert"><h2>Go to the nearest hospital or clinic now</h2><p>Do not wait for an ambulance or a call back. Ask someone to take you, by any car or motorbike.</p>
@@ -54,7 +54,7 @@ export function Emergency({ onAlso }: { onAlso?: () => void }) {
 }
 
 const COMMON = ['Fever', 'Cough or cold', 'Stomach pain', 'Running stomach', 'Headache', 'Skin problem', 'Pregnancy', 'Sick child', 'Blood pressure', 'Pain', 'Medicine question'];
-function Reason({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+export function Reason({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   const has = (c: string) => value.split('. ').includes(c);
   return <div class="stack"><fieldset class="field"><legend>What is wrong? Tap all that fit.</legend><div class="chips">{COMMON.map((c) => <button type="button" class="chip" key={c} aria-pressed={has(c)}
     onClick={() => onChange(has(c) ? value.split('. ').filter((x) => x !== c).join('. ') : [c, value].filter(Boolean).join('. '))}>{c}</button>)}</div></fieldset>
@@ -88,7 +88,7 @@ export function Book({ patientId, name, teen, backTo = '/' }: { patientId?: stri
   const form = useForm(async (v) => {
     try {
       const r = await sendOrKeep('POST', '/visits', { patientId, providerId: who, startsAt: at, mode: v.mode, reason, private: !!v.private }, name ? `Booking for ${name}` : 'Booking');
-      refresh('/visits', '/follow-ups', '/family');
+      refresh('/visits', '/follow-ups', '/family', '/outreach');
       say(r.sent ? 'Visit booked' : 'No network. Your booking is not confirmed yet. We will try when you have signal.'); go(r.sent ? `/visit/${r.data.id}` : backTo, true);
     } catch (e: any) { if (e.code === 'slot_taken') { setAt(0); void slots.reload(); } throw e; }
   });
@@ -114,7 +114,7 @@ export function Visits() {
 
 export function MyRecord() {
   const child = useChild(), r = useData(recordUrl()), log = useData<any[]>(`/me/access-log${whose()}`);
-  return <Page title={child ? `Health record of ${child.name}` : 'My health record'}><TeenNote child={child} /><Data of={r}>{(d) => <RecordView data={d} extra={<Card title="Who opened this record"><Data of={log} blank={<Empty icon="users">Nobody has opened this record yet.</Empty>}>{(l) => <ul class="list">{l.slice(0, 15).map((x) => <li class="item" key={`${x.at}${x.name}`}><div><b>{x.name}</b><p>{x.role === 'nurse' ? 'Nurse' : x.role === 'doctor' ? 'Doctor' : 'Family'}, {dayTime(x.at)}</p>{x.reason && <p>Reason given: {x.reason}</p>}</div></li>)}</ul>}</Data></Card>} />}</Data></Page>;
+  return <Page title={child ? `Health record of ${child.name}` : 'My health record'}><TeenNote child={child} /><Data of={r}>{(d) => <RecordView data={d} extra={<Card title="Who opened this record"><Data of={log} blank={<Empty icon="users">Nobody has opened this record yet.</Empty>}>{(l) => <ul class="list">{l.slice(0, 15).map((x) => <li class="item" key={`${x.at}${x.name}`}><div><b>{x.name}</b><p>{x.role === 'nurse' ? 'Nurse' : x.role === 'doctor' ? 'Doctor' : x.role === 'worker' ? 'Community health worker' : 'Family'}, {dayTime(x.at)}</p>{x.reason && <p>Reason given: {x.reason}</p>}</div></li>)}</ul>}</Data></Card>} />}</Data></Page>;
 }
 
 export function RxPage({ id }: { id: string }) {
@@ -124,8 +124,8 @@ export function RxPage({ id }: { id: string }) {
     if (code) void import('qrcode-generator').then(({ default: make }) => { const q = make(0, 'M'); q.addData(`${location.origin}/pharmacy?code=${code}`); q.make(); let d = ''; for (let y = 0; y < q.getModuleCount(); y++) for (let x = 0; x < q.getModuleCount(); x++) if (q.isDark(y, x)) d += `M${x} ${y}h1v1h-1z`; setQr(`${q.getModuleCount()}|${d}`); }, () => {});
   }, [code]);
   const [n, d] = qr.split('|');
-  const mine = me.get()?.role === 'patient';
-  return <Page title="Prescription" back={mine ? '/record' : rx.data ? `/past/${rx.data.visitId}` : '/'} narrow actions={<Button kind="soft" onClick={() => print()}>Print</Button>}><Data of={rx}>{(r) => <>
+  const mine = patientSide();
+  return <Page title="Prescription" back={me.get()?.role === 'worker' ? (rx.data ? `/visit/${rx.data.visitId}` : '/') : mine ? '/record' : rx.data ? `/past/${rx.data.visitId}` : '/'} narrow actions={<Button kind="soft" onClick={() => print()}>Print</Button>}><Data of={rx}>{(r) => <>
     <article class="rx"><div class="cloth" /><div class="rx-body"><div class="row"><h2 class="grow">{clinic.get().clinicName}</h2><RxStatus s={r.status} /></div><p><b>{r.patient.name}</b>, {r.patient.age} years <span class="muted">({r.patient.code})</span></p><Medicines items={r.items} />
       {r.status === 'active' && <div class="row">{d && <svg class="qr" viewBox={`-1 -1 ${Number(n) + 2} ${Number(n) + 2}`} shape-rendering="crispEdges" role="img" aria-label="Prescription code to scan"><path d={d} /></svg>}<div class="grow"><small>Pharmacy code</small><p class="rx-code">{rxCode(r.code)}</p><small>Use before {date(r.expiresAt)}</small></div></div>}
       <p class="muted">{[r.prescriber.name, r.prescriber.title, r.prescriber.licence && `Licence ${r.prescriber.licence}`, date(r.createdAt)].filter(Boolean).join(', ')}</p>{r.dispensedAt && <Notice tone="good" icon="check">Collected {date(r.dispensedAt)} from {r.dispensedBy}</Notice>}</div></article>

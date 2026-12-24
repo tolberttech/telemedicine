@@ -7,7 +7,7 @@ export const COUNTIES = [
   'Lofa', 'Margibi', 'Maryland', 'Montserrado', 'Nimba', 'River Cess', 'River Gee', 'Sinoe',
 ] as const;
 
-export type Role = 'patient' | 'doctor' | 'nurse' | 'admin';
+export type Role = 'patient' | 'worker' | 'doctor' | 'nurse' | 'admin';
 export type Mode = 'video' | 'audio' | 'chat';
 export type Urgency = 'routine' | 'soon' | 'urgent';
 export type VisitStatus = 'booked' | 'waiting' | 'in_progress' | 'completed' | 'cancelled' | 'no_show';
@@ -44,6 +44,12 @@ export const HISTORY_KINDS = {
   surgery: 'Operation',
   immunization: 'Vaccine',
   family: 'Family history',
+} as const;
+
+/** Believable limits, checked on the phone before anything is saved to send later, and again on the server. */
+export const VITAL_LIMITS = {
+  temp: [30, 45, 'Temperature'], systolic: [50, 280, 'Upper blood pressure'], diastolic: [20, 180, 'Lower blood pressure'], pulse: [20, 260, 'Pulse'],
+  breathing: [4, 100, 'Breaths per minute'], oxygen: [40, 100, 'Oxygen'], weight: [0.3, 350, 'Weight'], glucose: [10, 900, 'Blood sugar'],
 } as const;
 
 export const SLOT_MINUTES = 30;

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { createHmac } from 'node:crypto';
 import { z } from 'zod';
 import { SLOT_MINUTES } from '../../shared/constants.ts';
-import { getOwnVisit, getVisit, personFor, requireRecord } from '../access.ts';
+import { getOwnVisit, getVisit, personFor, onPatientSide, requireRecord } from '../access.ts';
 import { config } from '../config.ts';
 import { decryptBytes, encryptBytes, newId, NO_LOGIN, open, seal } from '../crypto.ts';
 import { all, insert, one, run, tx } from '../db.ts';
@@ -17,22 +17,23 @@ const DAY = 86_400_000, MIN = 60_000;
 const mode = z.enum(['video', 'audio', 'chat']);
 const urgency = z.enum(['routine', 'soon', 'urgent']);
 
-const VISIT = `SELECT a.*, u.name AS patient_name, p.dob, p.sex, p.county, p.community, pu.name AS provider_name, pr.title AS provider_title, pu.role AS provider_role, t.name AS triage_name
+const VISIT = `SELECT a.*, u.name AS patient_name, p.dob, p.sex, p.county, p.community, pu.name AS provider_name, pr.title AS provider_title, pu.role AS provider_role, t.name AS triage_name, h.name AS helper_name, h.phone AS helper_phone
   FROM appointments a JOIN users u ON u.id = a.patient_id JOIN patients p ON p.user_id = a.patient_id
-  LEFT JOIN users pu ON pu.id = a.provider_id LEFT JOIN providers pr ON pr.user_id = a.provider_id LEFT JOIN users t ON t.id = a.triaged_by`;
+  LEFT JOIN users pu ON pu.id = a.provider_id LEFT JOIN providers pr ON pr.user_id = a.provider_id LEFT JOIN users t ON t.id = a.triaged_by LEFT JOIN users h ON h.id = a.helper_id`;
 
 const view = (a: any, forPatient: boolean) => ({
   id: a.id, kind: a.kind, mode: a.mode, status: a.status, urgency: a.urgency, reason: open(a.reason_enc, 'reason'),
   startsAt: a.starts_at, createdAt: a.created_at, startedAt: a.started_at, endedAt: a.ended_at, needsDoctor: !!a.needs_doctor, private: !!a.private,
   provider: a.provider_id ? { id: a.provider_id, name: a.provider_name, title: a.provider_title, role: a.provider_role } : null,
   patient: { id: a.patient_id, name: a.patient_name, age: ageOn(a.dob), sex: a.sex, county: a.county, community: a.community },
+  helper: a.helper_id ? { id: a.helper_id, name: a.helper_name, ...(forPatient ? {} : { phone: a.helper_phone }) } : null,
   ...(forPatient ? {} : { triage: open(a.triage_enc, 'triage'), triagedBy: a.triage_name }),
 });
 const nameOf = (id: string): string => one('SELECT name FROM users WHERE id = ?', id).name;
-const load = (id: string, forPatient = false) => view(one(`${VISIT} WHERE a.id = ?`, id), forPatient);
+export const load = (id: string, forPatient = false) => view(one(`${VISIT} WHERE a.id = ?`, id), forPatient);
 
-function changed(id: string) {
-  const a = one('SELECT patient_id, provider_id, triaged_by, private FROM appointments WHERE id = ?', id);
+export function changed(id: string) {
+  const a = one('SELECT patient_id, provider_id, triaged_by, private, helper_id FROM appointments WHERE id = ?', id);
   sendPatient(a, { t: 'visit', appt: id });
   for (const u of new Set([a.provider_id, a.triaged_by])) sendTo(u, { t: 'visit', appt: id });
   sendToRole(['doctor', 'nurse'], { t: 'queue' });
@@ -55,10 +56,10 @@ export function freeSlots(providerId: string, date: string, now = Date.now()) {
 }
 
 export default async function (api: FastifyInstance) {
-  const care = { config: { roles: ['patient', 'doctor', 'nurse'] as any } };
+  const care = { config: { roles: ['patient', 'worker', 'doctor', 'nurse'] as any } };
   const clinician = { config: { roles: ['doctor', 'nurse'] as any } };
 
-  api.get('/providers', { config: { roles: ['patient', 'doctor', 'nurse', 'admin'] } }, async () =>
+  api.get('/providers', { config: { roles: ['patient', 'worker', 'doctor', 'nurse', 'admin'] } }, async () =>
     all(`SELECT u.id, u.name, u.role, p.title, p.specialty, p.facility, p.languages FROM providers p JOIN users u ON u.id = p.user_id WHERE u.active = 1 ORDER BY u.role, u.name`)
       .map((p) => {
         let next: number | null = null;
@@ -98,8 +99,9 @@ export default async function (api: FastifyInstance) {
     const patientId = b.patientId || (req.user.role === 'patient' ? req.user.id : '');
     requireRecord(req, patientId);
     if (b.private && ((req.user.role === 'patient' && req.user.id !== patientId) || !mayKeepPrivate(patientId))) throw forbidden('This visit cannot be made private.');
-    const id = newId(), now = Date.now();
-    const row = { id, patient_id: patientId, mode: b.mode, reason_enc: seal(b.reason, 'reason'), private: b.private ? 1 : 0, private_by: b.private ? req.user.id : null, created_at: now, updated_at: now };
+    if (req.user.role === 'worker' && !b.providerId) throw new HttpError(400, 'invalid', 'Choose who to book.');
+    const id = newId(), now = Date.now(), helper = req.user.role === 'worker' ? req.user.id : null;
+    const row = { helper_id: helper, id, patient_id: patientId, mode: b.mode, reason_enc: seal(b.reason, 'reason'), private: b.private ? 1 : 0, private_by: b.private ? (helper ? patientId : req.user.id) : null, created_at: now, updated_at: now };
     if (!b.providerId) {
       const dup = one(`SELECT id FROM appointments WHERE patient_id = ? AND kind = 'now' AND private = ? AND status IN ('waiting','in_progress')`, patientId, row.private); // "already in line" must not reveal a private visit
       if (dup) throw new HttpError(409, 'already_waiting', 'You are already in line. A nurse will be with you.', { visitId: dup.id });
@@ -118,18 +120,18 @@ export default async function (api: FastifyInstance) {
       run(`UPDATE follow_ups SET status = 'done', closed_at = ? WHERE patient_id = ? AND provider_id = ? AND status = 'open'`, now, patientId, b.providerId);
       const names = one('SELECT u.name AS patient, p.name AS provider FROM users u, users p WHERE u.id = ? AND p.id = ?', patientId, b.providerId);
       if (b.providerId !== req.user.id) notify(b.providerId, { title: 'New booking', body: `${names.patient}, ${when(b.startsAt)}`, link: `/visit/${id}` });
-      notifyPatient({ patient_id: patientId, private: row.private }, { title: 'Visit booked', body: `Your visit with ${names.provider} is booked for ${when(b.startsAt)}.`, link: `/visit/${id}`, sms: true });
+      notifyPatient({ patient_id: patientId, private: row.private, helper_id: helper }, { title: 'Visit booked', body: `Your visit with ${names.provider} is booked for ${when(b.startsAt)}.`, link: `/visit/${id}`, sms: true });
     }
     audit(req, 'visit.create', { patient: patientId, entity: id });
     changed(id);
-    return load(id, req.user.role === 'patient');
+    return load(id, onPatientSide(req.user));
   });
 
   api.get<P>('/visits/:id', care, async (req) => {
     const a = getVisit(req, req.params.id);
-    const v: any = load(a.id, req.user.role === 'patient');
+    const v: any = load(a.id, onPatientSide(req.user));
     v.mayBePrivate = !!a.private || mayKeepPrivate(a.patient_id);
-    if (req.user.role === 'patient') v.otherOnline = !!a.provider_id && isOnline(a.provider_id);
+    if (onPatientSide(req.user)) v.otherOnline = !!a.provider_id && isOnline(a.provider_id);
     else {
       v.otherOnline = patientOnline(a);
       v.carers = a.private ? [] : guardiansOf(a.patient_id); // no parent's phone number to tap by habit
@@ -165,7 +167,7 @@ export default async function (api: FastifyInstance) {
   });
 
   /** "I am ready": tells the clinician the patient is on the phone and waiting. */
-  api.post<P>('/visits/:id/ready', { config: { roles: ['patient'] } }, async (req) => {
+  api.post<P>('/visits/:id/ready', { config: { roles: ['patient', 'worker'] } }, async (req) => {
     const a = getVisit(req, req.params.id);
     if (a.status !== 'booked') return load(a.id, true);
     if (a.starts_at - Date.now() > 30 * MIN) throw new HttpError(400, 'too_early', 'You can join 30 minutes before your visit.');
@@ -205,11 +207,11 @@ export default async function (api: FastifyInstance) {
 
   api.post<P>('/visits/:id/cancel', care, async (req) => {
     const a = getVisit(req, req.params.id);
-    if (req.user.role !== 'patient' && a.provider_id !== req.user.id) throw forbidden();
+    if (!onPatientSide(req.user) && a.provider_id !== req.user.id) throw forbidden();
     if (!['booked', 'waiting'].includes(a.status)) throw conflict('wrong_status', 'This visit can no longer be cancelled.');
     set(a.id, { status: 'cancelled' });
     const text = (who: string) => ({ title: 'Visit cancelled', body: `${who} cancelled the visit${a.starts_at ? ` on ${when(a.starts_at)}` : ''}.` });
-    if (req.user.role !== 'patient') notifyPatient(a, { ...text(req.user.name), link: '/book', sms: true });
+    if (!onPatientSide(req.user)) notifyPatient(a, { ...text(req.user.name), link: '/book', sms: true });
     else if (a.provider_id) notify(a.provider_id, { ...text(nameOf(a.patient_id)), link: '/' });
     audit(req, 'visit.cancel', { patient: a.patient_id, entity: a.id });
     changed(a.id);
@@ -239,7 +241,7 @@ export default async function (api: FastifyInstance) {
     const out = msgView(one('SELECT * FROM messages WHERE id = ?', id));
     sendPatient(a, { t: 'message', appt: a.id, message: out });
     sendTo(a.provider_id, { t: 'message', appt: a.id, message: out });
-    const toPatient = req.user.role !== 'patient', other = toPatient ? a.patient_id : a.provider_id;
+    const toPatient = !onPatientSide(req.user), other = toPatient ? a.patient_id : a.provider_id;
     if (other && !(toPatient ? patientOnline(a) : isOnline(other))) {
       const tell = (n: Parameters<typeof notify>[1]) => (toPatient ? notifyPatient(a, n) : notify(other, n));
       tell({ title: `Message from ${req.user.name}`, body: `${req.user.name} sent you a message. Open the app to read it.`, link: `/visit/${a.id}`, sms: toPatient, dedupe: `msg:${a.id}:${other}:${Math.floor(Date.now() / 3_600_000)}` });
@@ -248,7 +250,7 @@ export default async function (api: FastifyInstance) {
   }
   function chatVisit(req: any, id: string) {
     const a = getVisit(req, id);
-    if (req.user.role !== 'patient' && a.provider_id !== req.user.id) throw forbidden('Start the visit before you send a message.');
+    if (!onPatientSide(req.user) && a.provider_id !== req.user.id) throw forbidden('Start the visit before you send a message.');
     if (!['booked', 'waiting', 'in_progress'].includes(a.status)) throw conflict('closed', 'This visit is finished. Book a new visit to keep talking.');
     return a;
   }
