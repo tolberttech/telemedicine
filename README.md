@@ -50,7 +50,12 @@ While working on the code: `npm run dev` (server) and `npm run dev:web` (screens
 2. `cp .env.example .env` and fill it in. Make `DATA_KEY` with `openssl rand -base64 32` and **keep a copy offline: without it, records cannot be read again.**
 3. `DOMAIN=care.example.org TURN_SECRET=<same as .env> docker compose up -d --build`
 4. `docker compose exec app node scripts/create-admin.ts "Full Name" 0770000000`
-5. Back up every day: `docker compose exec app node scripts/backup.ts`. Copy the file to another place, separate from the key.
+5. Check everything: `docker compose exec app npm run ready -- --sms 0770000000` (your own number). It lists what to fix and changes no settings.
+6. On every phone, on its own mobile network: Profile, **Test this phone**. It tests the network, ringing, microphone, call relay and offline use, and can send the result to the admin.
+
+The server copies the database to `DATA_DIR/backups` once a day, checks that the copy opens with today's key, and keeps the newest 14 (`BACKUP_KEEP`). These copies are on the same machine, so **also copy them to another place, separate from the key.** To make one now: `npm run backup`. To go back to a copy: stop the server, put the copy in place of `DATA_DIR/clinic.db`, delete `clinic.db-wal` and `clinic.db-shm` if they are there, and start again with the same `DATA_KEY`.
+
+Anyone signed in can use Profile, **Report a problem**, even without network. Admins read these under Reports, Problems reported.
 
 Run **one** copy of the server: live events and calls are held in its memory.
 
@@ -61,6 +66,7 @@ Run **one** copy of the server: live events and calls are held in its memory.
 - [ ] Ask the Ministry of Health and a Liberian lawyer about telehealth, e-prescription and data protection rules, including where the server may be.
 - [ ] Agree the private-care age with a clinician and a lawyer who know Liberian law, and when staff must break privacy to protect a young person (danger to life, abuse). Train staff on it.
 - [ ] Agree with the Ministry of Health how community health workers will use this, and train them on consent, privacy among neighbours and danger signs.
+- [ ] Practise going back to a backup once, on another machine.
 - [ ] Back up before every update. The server changes the database by itself when it starts.
 - [ ] Set up an SMS gateway. Without one, reminders appear only inside the app.
 - [ ] Test calls on Lonestar MTN and Orange, on the phones your patients own.
@@ -84,9 +90,10 @@ Run **one** copy of the server: live events and calls are held in its memory.
 ```sh
 npm run typecheck
 npm test            # server: privacy, double booking, resends, prescriptions, reminders, reports
-npm run build && npm run test:e2e   # real browsers, with a live video call (npx playwright install chromium first)
+npm run build && npm run test:e2e   # real browsers, with live video calls (npx playwright install chromium first).
+                                    # Install coturn too, or the call relay tests are skipped
 ```
 
 ## Map
 
-`server/` Fastify API, SQLite, call signalling, reminders. `web/` Preact app. `shared/` lists used by both. `scripts/` seed, backup, first admin.
+`server/` Fastify API, SQLite, call signalling, reminders. `web/` Preact app. `shared/` lists used by both. `scripts/` seed, backup, first admin, check before going live.

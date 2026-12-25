@@ -278,7 +278,7 @@ export default async function (api: FastifyInstance) {
   });
 
   /** Short-lived relay passwords (coturn "use-auth-secret"), so the relay cannot be used by strangers. */
-  api.get('/ice', care, async (req) => {
+  api.get('/ice', { config: { roles: ['patient', 'worker', 'doctor', 'nurse', 'admin'] } }, async (req) => {
     const servers: object[] = config.stunUrls.length ? [{ urls: config.stunUrls }] : [];
     if (config.turnUrls.length && config.turnSecret) {
       const username = `${Math.floor(Date.now() / 1000) + 4 * 3600}:${req.user.id}`;

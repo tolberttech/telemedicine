@@ -34,6 +34,9 @@ export const config = {
   turnUrls: list(env.TURN_URLS),
   turnSecret: env.TURN_SECRET || '',
   stunUrls: list(env.STUN_URLS),
+  /** How many daily copies of the database to keep. 0 turns them off. On by default in production. */
+  backupKeep: Number(env.BACKUP_KEEP ?? (isProd ? 14 : 0)) || 0,
+  backupDir: env.BACKUP_DIR || join(dataDir, 'backups'),
   smsUrl: env.SMS_WEBHOOK_URL || '',
   smsToken: env.SMS_WEBHOOK_TOKEN || '',
 };

@@ -18,6 +18,7 @@ import authRoutes from './routes/auth.ts';
 import careRoutes from './routes/care.ts';
 import familyRoutes from './routes/family.ts';
 import outreachRoutes from './routes/outreach.ts';
+import problemRoutes from './routes/problems.ts';
 import patientRoutes from './routes/patients.ts';
 import visitRoutes from './routes/visits.ts';
 
@@ -122,6 +123,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     await api.register(visitRoutes);
     await api.register(careRoutes);
     await api.register(outreachRoutes);
+    await api.register(problemRoutes);
     await api.register(adminRoutes);
   }, { prefix: '/api' });
 

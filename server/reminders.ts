@@ -1,4 +1,5 @@
 import { TIME_ZONE } from '../shared/constants.ts';
+import { dailyBackup } from './backup.ts';
 import { all, run } from './db.ts';
 import { today } from './http.ts';
 import { notify, notifyPatient, sendDueSms } from './notify.ts';
@@ -52,7 +53,9 @@ export function startWorker(log: (e: unknown) => void) {
     setInterval(guard(() => runReminders()), MIN),
     setInterval(guard(sendDueSms), 10_000),
     setInterval(guard(() => cleanUp()), HOUR),
+    setInterval(guard(() => dailyBackup()), HOUR),
   ];
+  void guard(() => dailyBackup())();
   jobs.forEach((j) => j.unref());
   return () => jobs.forEach(clearInterval);
 }

@@ -14,6 +14,7 @@
     "seed": "node --env-file-if-exists=.env scripts/seed.ts",
     "create-admin": "node --env-file-if-exists=.env scripts/create-admin.ts",
     "backup": "node --env-file-if-exists=.env scripts/backup.ts",
+    "ready": "node --env-file-if-exists=.env scripts/ready.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test \"test/*.test.ts\"",
     "test:e2e": "node --test --test-concurrency=2 \"e2e/*.test.ts\""

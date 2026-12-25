@@ -2,7 +2,7 @@ import { useState } from 'preact/hooks';
 import { api, loadMe, me, outbox, signOut } from '../api.ts';
 import { stopLive } from '../live.ts';
 import { go, say } from '../store.ts';
-import { attempt, Button, Card, Field, FormError, Notice, Page, Password, Tag, useForm } from '../ui.tsx';
+import { attempt, Button, Card, Field, FormError, Icon, Link, Notice, Page, Password, Tag, useForm } from '../ui.tsx';
 
 function PasswordForm({ onDone }: { onDone: () => void }) {
   const staff = me.get()?.role !== 'patient';
@@ -29,6 +29,7 @@ export function AccountCards() {
   });
   return <>{user.role !== 'patient' && <Card title="Authenticator app" action={user.twoFactor && <Tag tone="good">On</Tag>}>{user.twoFactor ? <p class="muted">You need a code each time you sign in. If you lose your phone, ask an admin to reset it.</p> : <TwoFactor />}</Card>}
     <Card title="Password">{open ? <PasswordForm onDone={() => setOpen(false)} /> : <Button kind="soft" onClick={() => setOpen(true)}>Change password</Button>}</Card>
+    <Card title="Help"><ul class="list"><li><Link to="/check" class="item"><Icon name="audio" /><div><b>Test this phone</b><p>Check the network, microphone and calls</p></div><Icon name="right" size={18} /></Link></li><li><Link to="/problem" class="item"><Icon name="alert" /><div><b>Report a problem</b><p>Tell the clinic what is not working</p></div><Icon name="right" size={18} /></Link></li></ul></Card>
     <Button kind="soft" icon="out" wide onClick={leave}>Sign out</Button></>;
 }
 /** Shown before anything else when an account still needs a password or authenticator app. */

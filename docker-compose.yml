@@ -24,6 +24,7 @@ services:
       - --realm=${DOMAIN}
       - --fingerprint
       - --no-cli
+      # If the server's own address is private (many cloud providers), add: - --external-ip=<public address>
       - --no-multicast-peers
       - --min-port=49160
       - --max-port=49400

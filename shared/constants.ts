@@ -52,6 +52,8 @@ export const VITAL_LIMITS = {
   breathing: [4, 100, 'Breaths per minute'], oxygen: [40, 100, 'Oxygen'], weight: [0.3, 350, 'Weight'], glucose: [10, 900, 'Blood sugar'],
 } as const;
 
+export const PROBLEMS = { call: 'Call did not work', network: 'Slow or not sending', wrong: 'Something is wrong in the app', unclear: 'I do not understand something', check: 'Phone check', other: 'Something else' } as const;
+
 export const SLOT_MINUTES = 30;
 export const RX_VALID_DAYS = 30;
 /** Liberia is on GMT all year, so clinic-local time and UTC are the same. */

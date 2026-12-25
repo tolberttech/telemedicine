@@ -164,6 +164,12 @@ CREATE UNIQUE INDEX worker_current ON worker_links(worker_id, patient_id) WHERE 
 CREATE INDEX worker_patient ON worker_links(patient_id);
 ALTER TABLE appointments ADD COLUMN helper_id TEXT REFERENCES users(id);
 CREATE INDEX appt_helper ON appointments(helper_id, patient_id);
+`, `
+CREATE TABLE problems (
+  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL, text_enc BLOB NOT NULL, device TEXT NOT NULL DEFAULT '',
+  written_at INTEGER NOT NULL, created_at INTEGER NOT NULL, done_at INTEGER, done_by TEXT REFERENCES users(id)
+);
+CREATE INDEX problems_open ON problems(done_at, created_at);
 `];
 
 const version = db.pragma('user_version', { simple: true }) as number;
